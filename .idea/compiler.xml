@@ -6,13 +6,26 @@
         <sourceOutputDir name="target/generated-sources/annotations" />
         <sourceTestOutputDir name="target/generated-test-sources/test-annotations" />
         <outputRelativeToContentRoot value="true" />
-        <module name="music-player" />
+        <module name="music-player-types" />
+        <module name="music-player-api" />
+        <module name="music-player-infrastructure" />
+        <module name="music-player-case" />
+        <module name="music-player-trigger" />
+        <module name="music-player-domain" />
+        <module name="music-player-app" />
       </profile>
     </annotationProcessing>
   </component>
   <component name="JavacSettings">
     <option name="ADDITIONAL_OPTIONS_OVERRIDE">
-      <module name="music-player" options="-parameters" />
+      <module name="music-player" options="" />
+      <module name="music-player-api" options="-parameters" />
+      <module name="music-player-app" options="-parameters" />
+      <module name="music-player-case" options="-parameters" />
+      <module name="music-player-domain" options="-parameters" />
+      <module name="music-player-infrastructure" options="-parameters" />
+      <module name="music-player-trigger" options="-parameters" />
+      <module name="music-player-types" options="-parameters" />
     </option>
   </component>
 </project>
