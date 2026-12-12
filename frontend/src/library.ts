@@ -7,6 +7,10 @@ export interface BilibiliVideo {
   bvid: string
   page: number
   title: string
+  sourceTitle?: string
+  artist?: string
+  label?: string
+  durationSeconds?: number | null
   sourceUrl: string
   embedUrl: string
 }
@@ -32,6 +36,8 @@ export interface Track extends Recording {
   key: string
   title: string
 }
+
+export type MusicEntry = Track | BilibiliVideo
 
 export interface Playlist {
   id: string
@@ -73,13 +79,33 @@ function asVideo(value: unknown): BilibiliVideo | null {
     || !isBilibiliUrl(value.sourceUrl, 'www.bilibili.com', '/video/')
     || !isBilibiliUrl(value.embedUrl, 'player.bilibili.com', '/player.html')) return null
 
+  const sourceTitle = videoTitle(value.sourceTitle)
   return {
     bvid: value.bvid,
     page: value.page,
-    title: typeof value.title === 'string' && value.title.trim() ? value.title : value.bvid + ' · P' + value.page,
+    title: videoTitle(value.title) ?? sourceTitle ?? value.bvid + ' · P' + value.page,
+    sourceTitle,
+    artist: videoTitle(value.artist),
+    label: videoTitle(value.label),
+    durationSeconds: typeof value.durationSeconds === 'number' && Number.isFinite(value.durationSeconds) && value.durationSeconds > 0
+      ? value.durationSeconds : undefined,
     sourceUrl: value.sourceUrl,
     embedUrl: value.embedUrl,
   }
+}
+
+function videoTitle(value: unknown): string | undefined {
+  if (typeof value !== 'string') return
+  return value.replace(/\s+/g, ' ').trim().slice(0, 300) || undefined
+}
+
+export function nameSelectedVideo(video: BilibiliVideo, saved?: BilibiliVideo, selectedTitle?: string): BilibiliVideo {
+  const sourceTitle = videoTitle(selectedTitle) ?? video.sourceTitle ?? saved?.sourceTitle
+  const savedTitle = saved?.title
+  const customTitle = savedTitle && savedTitle !== saved?.sourceTitle
+    && savedTitle !== video.bvid && savedTitle !== `${video.bvid} · P${video.page}` ? savedTitle : undefined
+  return { ...video, artist: video.artist ?? saved?.artist, label: video.label ?? saved?.label,
+    durationSeconds: video.durationSeconds ?? saved?.durationSeconds, sourceTitle, title: customTitle ?? sourceTitle ?? video.title }
 }
 
 export function trackFor(song: Song, recording: Recording): Track {
@@ -93,7 +119,7 @@ export function videoKey(video: BilibiliVideo) {
 function persistentKeys(value: unknown) {
   if (!Array.isArray(value)) return []
   return [...new Set(value.filter((key): key is string => typeof key === 'string'
-    && (key.startsWith('recording:') || key.startsWith('video:'))))]
+    && (key.startsWith('recording:') || key.startsWith('video:') || key.startsWith('local:'))))]
 }
 
 function storedVideos(value: unknown) {
@@ -112,13 +138,14 @@ function readLegacyLibrary(): Library {
     })
   }
 
-  saveVideos(old.queue)
+  const queue = saveVideos(old.queue)
   const history = saveVideos(old.history)
   const playlists = Array.isArray(old.playlists) ? old.playlists.flatMap(list => {
     if (!isRecord(list) || typeof list.id !== 'string' || typeof list.name !== 'string') return []
     return [{ id: list.id, name: list.name, tracks: saveVideos(list.tracks) }]
   }) : []
-  return { ...emptyLibrary, playlists, history: [...new Set(history)], videos: [...videos.values()], wrapQueue: old.wrapQueue === true }
+  return { queue: [...new Set(queue)], playlists, history: [...new Set(history)],
+    videos: [...videos.values()], wrapQueue: old.wrapQueue === true }
 }
 
 export function readLibrary(): Library {
@@ -162,11 +189,11 @@ export async function searchSongs(query: string, signal?: AbortSignal): Promise<
   return data
 }
 
-export async function resolveVideo(input: string): Promise<BilibiliVideo> {
+export async function resolveVideo(input: string, lookupTitle = false): Promise<BilibiliVideo> {
   const response = await fetch('/api/tracks/resolve', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Accept: 'application/json, application/problem+json' },
-    body: JSON.stringify({ input }),
+    body: JSON.stringify(lookupTitle ? { input, lookupTitle } : { input }),
   })
   const data: unknown = await response.json().catch(() => null)
   if (!response.ok) {
@@ -175,7 +202,8 @@ export async function resolveVideo(input: string): Promise<BilibiliVideo> {
   }
   const video = asVideo(data)
   if (!video) throw new Error('无法使用返回的视频地址。')
-  return video
+  return nameSelectedVideo(video, undefined,
+    isRecord(data) && data.metadataStatus === 'AVAILABLE' ? videoTitle(data.title) : undefined)
 }
 
 export function parseLrc(text: string): LyricLine[] {
