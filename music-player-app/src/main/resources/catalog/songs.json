@@ -1,0 +1,147 @@
+[
+  {
+    "id": "mary-little-lamb",
+    "title": "玛丽有只小羊羔",
+    "aliases": ["Mary Had a Little Lamb", "玛丽有只小羊"],
+    "recordings": [
+      {
+        "id": "mary-little-lamb-instrumental",
+        "artist": "传统童谣",
+        "label": "器乐伴奏 · 英文歌词",
+        "durationSeconds": 23,
+        "audioUrl": "/media/mary-little-lamb.mp3",
+        "lyrics": [
+          { "atSeconds": 1.25, "text": "Mary had a little lamb," },
+          { "atSeconds": 6.25, "text": "Little lamb, little lamb." },
+          { "atSeconds": 11.25, "text": "Mary had a little lamb," },
+          { "atSeconds": 16.25, "text": "Its fleece was white as snow." }
+        ],
+        "videos": [
+          { "bvid": "BV1oTHGeGERe", "page": 1, "title": "同曲异版 · Awesome Kids Songs 演唱", "relation": "SAME_SONG" }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "twinkle-little-star",
+    "title": "小星星",
+    "aliases": ["Twinkle Twinkle Little Star", "一闪一闪亮晶晶"],
+    "recordings": [
+      {
+        "id": "twinkle-little-star-instrumental",
+        "artist": "传统童谣",
+        "label": "器乐伴奏 · 英文歌词",
+        "durationSeconds": 34,
+        "audioUrl": "/media/twinkle-little-star.mp3",
+        "lyrics": [
+          { "atSeconds": 1.304, "text": "Twinkle, twinkle, little star," },
+          { "atSeconds": 6.522, "text": "How I wonder what you are!" },
+          { "atSeconds": 11.739, "text": "Up above the world so high," },
+          { "atSeconds": 16.957, "text": "Like a diamond in the sky." },
+          { "atSeconds": 22.174, "text": "Twinkle, twinkle, little star," },
+          { "atSeconds": 27.391, "text": "How I wonder what you are!" }
+        ],
+        "videos": [
+          { "bvid": "BV18F411i7AK", "page": 1, "title": "同曲异版 · 宝可梦 Kids TV《小星星》", "relation": "SAME_SONG" }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "qing-tong",
+    "title": "青铜",
+    "aliases": ["原神", "三星堆联动推广曲"],
+    "recordings": [
+      {
+        "id": "qing-tong-liu-huan",
+        "artist": "刘欢",
+        "label": "原唱 · HOYO-MiX 制作",
+        "videos": [
+          { "bvid": "BV16t4y1d7XE", "page": 1, "title": "原神官方发布 · 刘欢演唱正片", "relation": "RECORDING" }
+        ]
+      },
+      {
+        "id": "qing-tong-huayan",
+        "artist": "花宴ichika",
+        "label": "翻唱",
+        "videos": [
+          { "bvid": "BV1HC4y1Y7tM", "page": 1, "title": "花宴ichika《青铜》女声翻唱", "relation": "RECORDING" }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "chu-xi",
+    "title": "除夕",
+    "aliases": ["2022拜年纪", "虎年贺岁单曲"],
+    "recordings": [
+      {
+        "id": "chu-xi-a-soul",
+        "artist": "A-SOUL / 音阙诗听",
+        "label": "2022 拜年纪团曲",
+        "videos": [
+          { "bvid": "BV1Ga41127eH", "page": 1, "title": "A-SOUL_Official 发布 · 《除夕》MV", "relation": "RECORDING" }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "jiu-shi-ai-ni",
+    "title": "就是爱你",
+    "aliases": ["就是愛你"],
+    "recordings": [
+      {
+        "id": "jiu-shi-ai-ni-mv",
+        "artist": "陶喆",
+        "label": "MV",
+        "durationSeconds": 260,
+        "videos": [
+          { "bvid": "BV1hS4y1e7TD", "page": 1, "title": "【4K60FPS】陶喆《就是爱你》经典神曲！满满的回忆！", "relation": "RECORDING" }
+        ]
+      },
+      {
+        "id": "jiu-shi-ai-ni-listening-room",
+        "artist": "陶喆",
+        "label": "录音棚试听",
+        "durationSeconds": 268,
+        "videos": [
+          { "bvid": "BV19T411Z7DU", "page": 1, "title": "在百万豪装录音棚大声听陶喆《就是爱你》【Hi-res】", "relation": "RECORDING" }
+        ]
+      },
+      {
+        "id": "jiu-shi-ai-ni-love-wishes",
+        "artist": "陶喆 / 林俊杰",
+        "label": "327 LOVE WISHES · 直播合唱",
+        "durationSeconds": 300,
+        "videos": [
+          { "bvid": "BV1K54y1W7b9", "page": 1, "title": "陶喆&林俊杰合唱《就是爱你》【爷青回】327 LOVE WISHES 直播 LIVE", "relation": "RECORDING" }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "qing-hua-ci",
+    "title": "青花瓷",
+    "aliases": [],
+    "recordings": [
+      {
+        "id": "qing-hua-ci-mv",
+        "artist": "周杰伦",
+        "label": "MV 修复版 · 4K无损音乐",
+        "durationSeconds": 239,
+        "videos": [
+          { "bvid": "BV1Exv8ecEuq", "page": 1, "title": "周杰伦-青花瓷[4K60-24/48-中文字幕]", "relation": "RECORDING" }
+        ]
+      },
+      {
+        "id": "qing-hua-ci-spring-gala-clip",
+        "artist": "周杰伦",
+        "label": "2008 春晚现场片段 · 咪咕音乐官方",
+        "durationSeconds": 34,
+        "videos": [
+          { "bvid": "BV1bsZKBCEE7", "page": 1, "title": "08年春晚周杰伦《青花瓷》 这才是国风天花板", "relation": "RECORDING" }
+        ]
+      }
+    ]
+  }
+]

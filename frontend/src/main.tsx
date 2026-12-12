@@ -1122,7 +1122,7 @@ function App() {
 
 
     <footer className="music-dock" aria-label="播放器">
-      <audio ref={audio} preload="metadata"
+      <audio ref={audio} preload="metadata" loop={activeRepeat === '单曲循环'}
         onLoadedMetadata={event => setDuration(Number.isFinite(event.currentTarget.duration) ? event.currentTarget.duration : 0)}
         onDurationChange={event => setDuration(Number.isFinite(event.currentTarget.duration) ? event.currentTarget.duration : 0)}
         onTimeUpdate={event => setCurrentTime(event.currentTarget.currentTime)}
@@ -1141,56 +1141,81 @@ function App() {
           if (nextEntry) playEntry(nextEntry)
         }} />
       <div className="music-dock-track">
-        <RecordArt compact />
+        <button type="button" className="dock-art-button" onClick={revealPlayer} aria-label="打开正在播放" title="正在播放">
+          <RecordArt compact />
+        </button>
         <div className="current-track">
-          <strong>{currentTitle ?? '未选择歌曲'}</strong>
+          <strong title={currentTitle}>{currentTitle ?? '未选择曲目'}</strong>
           <small role="status">{current?.audioUrl ? playbackStatus + ' · ' + nowPlayingSource
-            : currentVideo ? nowPlayingSource : '从搜索或歌单选择曲目'}</small>
+            : currentVideo ? nowPlayingSource : '播放一首歌开始聆听'}</small>
         </div>
       </div>
-      <div className="transport">
-        <button type="button" className="music-transport-skip" aria-label="上一首" title="上一首"
-          disabled={!previousEntry} onClick={() => previousEntry && playEntry(previousEntry)}><span aria-hidden="true">⏮</span></button>
-        {currentVideo ? <button type="button" className="secondary music-transport-reveal" onClick={revealPlayer}>播放控件</button>
-          : <button type="button" className="primary music-transport-play" aria-label={mainButtonPauses ? '暂停' : '播放'}
+      <div className="music-dock-center">
+        <div className="transport">
+          <button type="button" className="icon-button transport-extra" aria-label="打乱队列" title="打乱队列"
+            disabled={queue.length - (currentKey && queue.includes(currentKey) ? 1 : 0) < 2}
+            onClick={shuffleQueue}><PlayerIcon name="shuffle" size={18} /></button>
+          <button type="button" className="icon-button" aria-label="上一首" title="上一首"
+            disabled={!previousEntry} onClick={() => previousEntry && playEntry(previousEntry)}><PlayerIcon name="previous" size={20} /></button>
+          {currentVideo ? <button type="button" className="secondary music-transport-reveal" onClick={revealPlayer}>
+            <PlayerIcon name="video" size={16} /> 播放控件
+          </button> : <button type="button" className="primary music-transport-play" aria-label={mainButtonPauses ? '暂停' : '播放'}
             title={mainButtonPauses ? '暂停' : '播放'} disabled={!currentKey && !nextEntry} onClick={() => {
               if (mainButtonPauses) audio.current?.pause()
               else {
                 const key = currentKey ?? nextEntry
                 if (key) playEntry(key)
               }
-            }}><span aria-hidden="true">{mainButtonPauses ? 'Ⅱ' : '▶'}</span></button>}
-        <button type="button" className="music-transport-skip" aria-label="下一首" title="下一首"
-          disabled={!nextEntry} onClick={() => nextEntry && playEntry(nextEntry)}><span aria-hidden="true">⏭</span></button>
-      </div>
-      {currentVideo ? (nextTitle && <div className="music-dock-next"><span>下一首</span> <strong>{nextTitle}</strong></div>)
-        : <div className="music-dock-timeline">
-          <div className="music-dock-seek">
-            <span>{formatTime(currentTime)}</span>
-            <label className="sr-only" htmlFor="playback-position">播放进度</label>
-            <input type="range" id="playback-position" min={0} max={duration || 1} step={0.01}
-              disabled={!current?.audioUrl || duration === 0} value={Math.min(currentTime, duration)}
-              onChange={event => {
-                if (audio.current) {
-                  audio.current.currentTime = Number(event.target.value)
-                  setCurrentTime(audio.current.currentTime)
-                }
-              }} />
-            <span>{formatTime(duration)}</span>
-          </div>
-          <div className="music-dock-volume">
-            <label htmlFor="playback-volume">音量</label>
-            <input type="range" id="playback-volume" min={0} max={1} step={0.01} value={volume}
-              onChange={event => {
-                const nextVolume = Number(event.target.value)
-                if (audio.current) audio.current.volume = nextVolume
-                setVolume(nextVolume)
-              }} />
-          </div>
+            }}><PlayerIcon name={mainButtonPauses ? 'pause' : 'play'} size={23} /></button>}
+          <button type="button" className="icon-button" aria-label="下一首" title="下一首"
+            disabled={!nextEntry} onClick={() => nextEntry && playEntry(nextEntry)}><PlayerIcon name="next" size={20} /></button>
+          <button type="button" className="icon-button repeat-button transport-extra" aria-label={activeRepeat ?? '开启队列循环'}
+            title={activeRepeat ?? '开启队列循环'} aria-pressed={!!activeRepeat} onClick={toggleRepeat}>
+            <PlayerIcon name="repeat" size={18} />
+            {activeRepeat === '单曲循环' && <span aria-hidden="true">1</span>}
+          </button>
+        </div>
+        {currentVideo ? <p className="dock-video-label">B 站官方播放</p> : <div className="music-dock-seek">
+          <span>{formatTime(currentTime)}</span>
+          <label className="sr-only" htmlFor="playback-position">播放进度</label>
+          <input type="range" id="playback-position" min={0} max={duration || 1} step={0.01}
+            disabled={!current?.audioUrl || duration === 0} value={Math.min(currentTime, duration)}
+            onChange={event => {
+              if (audio.current) {
+                audio.current.currentTime = Number(event.target.value)
+                setCurrentTime(audio.current.currentTime)
+              }
+            }} />
+          <span>{formatTime(duration)}</span>
         </div>}
+      </div>
+      <div className="dock-tools">
+        {!currentVideo && <div className="music-dock-volume">
+          <button type="button" className="icon-button" title={muted || volume === 0 ? '取消静音' : '静音'}
+            aria-label={muted || volume === 0 ? '取消静音' : '静音'} onClick={toggleMute} aria-pressed={muted || volume === 0}>
+            <PlayerIcon name={muted || volume === 0 ? 'mute' : 'volume'} size={19} />
+          </button>
+          <label htmlFor="playback-volume" className="sr-only">音量</label>
+          <input type="range" id="playback-volume" min={0} max={1} step={0.01} value={muted ? 0 : volume}
+            onChange={event => {
+              const nextVolume = Number(event.target.value)
+              if (audio.current) {
+                audio.current.volume = nextVolume
+                audio.current.muted = false
+              }
+              setMuted(false)
+              setVolume(nextVolume)
+            }} />
+        </div>}
+        <button type="button" className="icon-button dock-lyrics" aria-label="打开歌词" title="歌词"
+          aria-controls="playback-inspector" onClick={() => showInspector('lyrics')}><PlayerIcon name="lyrics" size={19} /></button>
+        <button type="button" className="icon-button" aria-label="打开播放队列" title="播放队列"
+          aria-controls="playback-inspector" onClick={() => showInspector('queue')}><PlayerIcon name="queue" size={19} /></button>
+      </div>
+
     </footer>
     {trackMenu && <QuickTrackMenu x={trackMenu.x} y={trackMenu.y} title={trackMenu.entry.title}
-      entryKey={entryKey(trackMenu.entry)} playlists={library.playlists}
+      entryKey={entryKey(trackMenu.entry)} playlists={library.playlists} trigger={trackMenu.trigger}
       onChoose={id => chooseTrackAction(entry => addEntryToPlaylist(entry, { id }))}
       onCreate={() => chooseTrackAction(entry => openPlaylistPicker(entry, true))}
       onPlay={trackMenu.playlistOnly ? undefined : () => chooseTrackAction(playResult)}
@@ -1198,11 +1223,28 @@ function App() {
         if ('key' in entry) addToQueue(entry)
         else addVideoToQueue(entry)
       })}
+      onNext={trackMenu.playlistOnly || entryKey(trackMenu.entry) === currentKey ? undefined : () => chooseTrackAction(playNext)}
       onAudio={trackMenu.playlistOnly || !menuVideo ? undefined : () => chooseTrackAction(() => openAudioAttachment(menuVideo))}
       close={() => setTrackMenu(null)} />}
     {playlistEntry && <PlaylistPicker entryKey={entryKey(playlistEntry)} createNew={createWithTrack}
       title={playlistEntry.title} playlists={library.playlists} selectedPlaylistId={playlist?.id ?? null}
       onAdd={choice => addEntryToPlaylist(playlistEntry, choice)} onClose={() => setPlaylistEntry(null)} />}
+    <dialog ref={localImport} className="playlist-picker" aria-labelledby="local-import-title"
+      onCancel={event => { if (fileBusy) event.preventDefault() }}>
+      <form onSubmit={importAudio}>
+        <h2 id="local-import-title">导入本地音频</h2>
+        <p className="playlist-picker-hint">音频和歌词保存在此浏览器。</p>
+        <label htmlFor="audio-file">音频文件</label>
+        <input id="audio-file" name="audio-file" type="file" accept="audio/*,.mp3,.m4a,.ogg,.opus,.wav,.flac" required />
+        <label htmlFor="lrc-file">LRC 歌词（可选）</label>
+        <input id="lrc-file" name="lrc-file" type="file" accept=".lrc" />
+        {fileError && <p className="error" role="alert">{fileError}</p>}
+        <div className="playlist-picker-actions">
+          <button type="button" className="secondary" disabled={fileBusy} onClick={() => localImport.current?.close()}>取消</button>
+          <button type="submit" className="primary" disabled={fileBusy}>将本地音频加入队列</button>
+        </div>
+      </form>
+    </dialog>
     {audioAttachment && <dialog ref={attachmentDialog} className="playlist-picker" aria-labelledby="attachment-title"
       onClose={() => setAudioAttachment(null)} onCancel={event => { if (fileBusy) event.preventDefault() }}>
       <form onSubmit={event => { void importAudio(event, audioAttachment) }}>
