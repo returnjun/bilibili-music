@@ -80,7 +80,7 @@ record BilibiliVideoReference(String bvid, int page, int startSeconds) {
     }
 
     private static InvalidCatalogRequest invalidReference() {
-        return new InvalidCatalogRequest("请输入 BV 号或完整的 B 站视频链接（bilibili.com/video/BV…）。短链接请在 B 站打开后复制完整地址。");
+        return new InvalidCatalogRequest("请输入 BV 号、B 站视频链接或 b23.tv 视频分享链接。");
     }
 
     private static InvalidCatalogRequest invalidNumber(String name, int minimum) {

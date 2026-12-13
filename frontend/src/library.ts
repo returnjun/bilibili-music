@@ -1,3 +1,6 @@
+import { readPlaybackMode } from './playbackOrder'
+import type { PlaybackMode } from './playbackOrder'
+
 export interface LyricLine {
   atSeconds: number
   text: string
@@ -11,8 +14,28 @@ export interface BilibiliVideo {
   artist?: string
   label?: string
   durationSeconds?: number | null
+  coverUrl?: string
   sourceUrl: string
   embedUrl: string
+}
+
+export interface BilibiliSearchVideo {
+  bvid: string
+  page: number
+  title: string
+  author: string
+  durationSeconds?: number | null
+  coverUrl?: string | null
+  playCount: number
+  publishedAt: number
+}
+
+export interface BilibiliSearchPage {
+  query: string
+  page: number
+  total: number
+  hasMore: boolean
+  videos: BilibiliSearchVideo[]
 }
 
 export interface Recording {
@@ -50,11 +73,11 @@ export interface Library {
   playlists: Playlist[]
   history: string[]
   videos: BilibiliVideo[]
-  wrapQueue: boolean
+  playbackMode: PlaybackMode
 }
 
 const storageKey = 'bilibili-music-library-v2'
-const emptyLibrary: Library = { queue: [], playlists: [], history: [], videos: [], wrapQueue: false }
+const emptyLibrary: Library = { queue: [], playlists: [], history: [], videos: [], playbackMode: 'order' }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null
@@ -68,6 +91,16 @@ function isBilibiliUrl(value: unknown, hostname: string, path: string): value is
       && !url.username
       && !url.password
       && (path.endsWith('/') ? url.pathname.startsWith(path) : url.pathname === path)
+  } catch {
+    return false
+  }
+}
+
+function isBilibiliImage(value: unknown): value is string {
+  if (typeof value !== 'string') return false
+  try {
+    const url = new URL(value)
+    return url.protocol === 'https:' && !url.username && !url.password && !url.port && /(?:^|\.)(?:hdslb|biliimg)\.com$/.test(url.hostname)
   } catch {
     return false
   }
@@ -89,6 +122,7 @@ function asVideo(value: unknown): BilibiliVideo | null {
     label: videoTitle(value.label),
     durationSeconds: typeof value.durationSeconds === 'number' && Number.isFinite(value.durationSeconds) && value.durationSeconds > 0
       ? value.durationSeconds : undefined,
+    coverUrl: isBilibiliImage(value.coverUrl) ? value.coverUrl : undefined,
     sourceUrl: value.sourceUrl,
     embedUrl: value.embedUrl,
   }
@@ -105,7 +139,8 @@ export function nameSelectedVideo(video: BilibiliVideo, saved?: BilibiliVideo, s
   const customTitle = savedTitle && savedTitle !== saved?.sourceTitle
     && savedTitle !== video.bvid && savedTitle !== `${video.bvid} · P${video.page}` ? savedTitle : undefined
   return { ...video, artist: video.artist ?? saved?.artist, label: video.label ?? saved?.label,
-    durationSeconds: video.durationSeconds ?? saved?.durationSeconds, sourceTitle, title: customTitle ?? sourceTitle ?? video.title }
+    durationSeconds: video.durationSeconds ?? saved?.durationSeconds, coverUrl: video.coverUrl ?? saved?.coverUrl,
+    sourceTitle, title: customTitle ?? sourceTitle ?? video.title }
 }
 
 export function trackFor(song: Song, recording: Recording): Track {
@@ -145,7 +180,7 @@ function readLegacyLibrary(): Library {
     return [{ id: list.id, name: list.name, tracks: saveVideos(list.tracks) }]
   }) : []
   return { queue: [...new Set(queue)], playlists, history: [...new Set(history)],
-    videos: [...videos.values()], wrapQueue: old.wrapQueue === true }
+    videos: [...videos.values()], playbackMode: readPlaybackMode(old.playbackMode, old.wrapQueue) }
 }
 
 export function readLibrary(): Library {
@@ -159,7 +194,7 @@ export function readLibrary(): Library {
       return [{ id: list.id, name: list.name, tracks: persistentKeys(list.tracks) }]
     }) : []
     return { queue: persistentKeys(value.queue), playlists, history: persistentKeys(value.history),
-      videos: storedVideos(value.videos), wrapQueue: value.wrapQueue === true }
+      videos: storedVideos(value.videos), playbackMode: readPlaybackMode(value.playbackMode, value.wrapQueue) }
   } catch {
     return emptyLibrary
   }
@@ -178,6 +213,47 @@ export function saveLibrary(library: Library) {
   } catch {
     return false
   }
+}
+
+const archiveFormat = 'music-player-playlists-v1'
+
+export function playlistArchive(library: Library) {
+  // Standalone local files are scoped to their original IndexedDB. A bound
+  // video travels as its official reference, without its local attachment.
+  return JSON.stringify({
+    format: archiveFormat,
+    playlists: library.playlists.map(({ name, tracks }) => ({
+      name, tracks: tracks.filter(key => !key.startsWith('local:')),
+    })),
+    videos: library.videos,
+  })
+}
+
+export function importPlaylists(text: string, library: Library, recordings: Map<string, Track>): Library {
+  const data: unknown = JSON.parse(text)
+  if (!isRecord(data) || data.format !== archiveFormat || !Array.isArray(data.playlists)
+    || !Array.isArray(data.videos)) throw new Error('无法识别歌单备份。')
+  const videos = new Map(library.videos.map(video => [videoKey(video), video]))
+  for (const clip of storedVideos(data.videos)) {
+    const url = new URL(clip.sourceUrl)
+    if (url.pathname.replace(/\/$/, '') !== '/video/' + clip.bvid || Number(url.searchParams.get('p') ?? 1) !== clip.page) continue
+    if (!videos.has(videoKey(clip))) videos.set(videoKey(clip), clip)
+  }
+  const lists = new Map(library.playlists.map(list => [list.id, list]))
+  const byName = new Map(library.playlists.map(list => [list.name, list.id]))
+  for (const item of data.playlists) {
+    if (!isRecord(item) || typeof item.name !== 'string' || !Array.isArray(item.tracks)) continue
+    const name = item.name.trim().slice(0, 64)
+    if (!name) continue
+    const id = byName.get(name) ?? crypto.randomUUID()
+    const tracks = new Set(lists.get(id)?.tracks)
+    for (const key of persistentKeys(item.tracks)) {
+      if (videos.has(key) || (key.startsWith('recording:') && recordings.get(key)?.audioUrl)) tracks.add(key)
+    }
+    byName.set(name, id)
+    lists.set(id, { id, name, tracks: [...tracks] })
+  }
+  return { ...library, playlists: [...lists.values()], videos: [...videos.values()] }
 }
 
 export async function searchSongs(query: string, signal?: AbortSignal): Promise<Song[]> {
@@ -204,6 +280,63 @@ export async function resolveVideo(input: string, lookupTitle = false): Promise<
   if (!video) throw new Error('无法使用返回的视频地址。')
   return nameSelectedVideo(video, undefined,
     isRecord(data) && data.metadataStatus === 'AVAILABLE' ? videoTitle(data.title) : undefined)
+}
+
+function searchVideo(value: unknown): BilibiliSearchVideo | undefined {
+  if (!isRecord(value) || typeof value.bvid !== 'string' || !/^BV[0-9A-Za-z]{10}$/.test(value.bvid)) return
+  const page = typeof value.page === 'number' && Number.isSafeInteger(value.page) && value.page >= 1 ? value.page : 1
+  const title = videoTitle(value.title)
+  if (!title) return
+  const duration = typeof value.durationSeconds === 'number' && Number.isFinite(value.durationSeconds)
+    && value.durationSeconds > 0 ? value.durationSeconds : undefined
+  return {
+    bvid: value.bvid,
+    page,
+    title,
+    author: videoTitle(value.author) ?? 'B 站',
+    durationSeconds: duration,
+    coverUrl: isBilibiliImage(value.coverUrl) ? value.coverUrl : undefined,
+    playCount: typeof value.playCount === 'number' && Number.isFinite(value.playCount) ? value.playCount : 0,
+    publishedAt: typeof value.publishedAt === 'number' && Number.isFinite(value.publishedAt) ? value.publishedAt : 0,
+  }
+}
+
+export async function searchBilibili(query: string, page: number, signal?: AbortSignal): Promise<BilibiliSearchPage> {
+  const response = await fetch('/api/bilibili/search?' + new URLSearchParams({ q: query, page: String(page) }),
+    { signal, headers: { Accept: 'application/json' } })
+  const data: unknown = await response.json().catch(() => null)
+  if (!response.ok) {
+    const detail = isRecord(data) && typeof data.detail === 'string' ? data.detail : 'B 站搜索暂时不可用。'
+    throw new Error(detail)
+  }
+  if (!isRecord(data) || !Array.isArray(data.videos)) throw new Error('B 站返回了无法识别的结果。')
+  return {
+    query: typeof data.query === 'string' ? data.query : query,
+    page: typeof data.page === 'number' && Number.isSafeInteger(data.page) && data.page >= 1 ? data.page : page,
+    total: typeof data.total === 'number' && Number.isFinite(data.total) ? data.total : 0,
+    hasMore: data.hasMore === true,
+    videos: data.videos.flatMap(value => searchVideo(value) ?? []),
+  }
+}
+
+function canonicalVideoUrl(bvid: string, page: number) {
+  return 'https://www.bilibili.com/video/' + bvid + '/' + (page > 1 ? '?p=' + page : '')
+}
+
+export function searchClip(video: BilibiliSearchVideo): BilibiliVideo {
+  return {
+    bvid: video.bvid,
+    page: video.page,
+    title: video.title,
+    sourceTitle: video.title,
+    artist: video.author,
+    label: 'B 站',
+    durationSeconds: video.durationSeconds,
+    coverUrl: video.coverUrl ?? undefined,
+    sourceUrl: canonicalVideoUrl(video.bvid, video.page),
+    embedUrl: 'https://player.bilibili.com/player.html?bvid=' + video.bvid + '&p=' + video.page
+      + '&t=0&autoplay=0&danmaku=0',
+  }
 }
 
 export function parseLrc(text: string): LyricLine[] {

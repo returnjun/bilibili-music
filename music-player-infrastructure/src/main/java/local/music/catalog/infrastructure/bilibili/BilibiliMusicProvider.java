@@ -9,7 +9,7 @@ import java.net.URI;
 public final class BilibiliMusicProvider implements MusicProvider {
     @Override
     public OfficialPlayback resolve(String userInput) {
-        return playbackFor(BilibiliVideoReference.parse(userInput));
+        return playbackFor(BilibiliShareLink.resolve(userInput));
     }
 
     @Override

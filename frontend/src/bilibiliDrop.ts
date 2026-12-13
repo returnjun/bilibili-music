@@ -1,10 +1,15 @@
+import type { MusicEntry } from './library'
+
 export interface BilibiliSelection {
   url: string
   title?: string
 }
 
+const dragType = 'application/x-music-player-entry'
+
 const videoLink = /^(?:https?:)?\/\/(?:www\.|m\.)?bilibili\.com\/video\/(BV[A-Za-z0-9]{10})\/?(?=[?#]|$)/i
 const bareBvid = /^BV[A-Za-z0-9]{10}$/
+const shareLink = /^(?:(?:https?:)?\/\/)?b23\.tv\/([A-Za-z0-9]{1,32})\/?(?:[?#][^\s]*)?$/i
 
 export function bilibiliVideoLink(value: string): URL | undefined {
   const input = value.trim()
@@ -29,13 +34,18 @@ export function bilibiliVideoLink(value: string): URL | undefined {
   }
 }
 
-function explicitVideoLink(text: string): URL | undefined {
-  const direct = bilibiliVideoLink(text)
+function importLink(value: string): URL | undefined {
+  const slug = shareLink.exec(value.trim())?.[1]
+  return slug ? new URL(`https://b23.tv/${slug}`) : bilibiliVideoLink(value)
+}
+
+function explicitVideoLink(text: string, parse = bilibiliVideoLink): URL | undefined {
+  const direct = parse(text)
   if (direct) return direct
 
   const links = text.matchAll(/(?:(?<![\w/])https?:\/\/|(?<![\w:])\/\/)[^\s<>"'《》「」【】（）〔〕“”‘’，。；！？、]+/gi)
   for (const [link] of links) {
-    const video = bilibiliVideoLink(link.replace(/[),.;!?\]]+$/, ''))
+    const video = parse(link.replace(/[),.;!?\]]+$/, ''))
     if (video) return video
   }
 }
@@ -47,7 +57,7 @@ function bvidInText(text: string): URL | undefined {
 
 export function bilibiliLinkInText(text: string): URL | undefined {
   const input = text.slice(0, 32768)
-  return explicitVideoLink(input) ?? bvidInText(input)
+  return explicitVideoLink(input, importLink) ?? bvidInText(input)
 }
 
 interface DroppedAnchor {
@@ -87,13 +97,34 @@ function droppedMarkup(markup: string): { anchors: DroppedAnchor[]; coverTitle?:
 }
 
 export function readDroppedBilibili(transfer: DataTransfer): BilibiliSelection | undefined {
-  const uri = transfer.getData('text/uri-list').split(/\r?\n/).map(bilibiliVideoLink).find(Boolean)
+  const uri = transfer.getData('text/uri-list').split(/\r?\n/).map(importLink).find(Boolean)
   const plain = transfer.getData('text/plain').slice(0, 32768)
   const { anchors, coverTitle } = droppedMarkup(transfer.getData('text/html'))
-  const url = uri ?? explicitVideoLink(plain) ?? anchors[0]?.link ?? bvidInText(plain)
+  const url = uri ?? explicitVideoLink(plain, importLink) ?? anchors[0]?.link ?? bvidInText(plain)
   if (!url) return
 
   const title = anchors.find(anchor => anchor.link.pathname === url.pathname && anchor.title)?.title
     ?? (uri ? coverTitle : undefined)
   return { url: url.href, title }
+}
+
+// A drop in this page transfers an existing entry by reference. Never deserialize
+// external drag data into the library as a trusted track.
+export function writeEntryDrag(transfer: DataTransfer, entry: MusicEntry) {
+  const token = crypto.randomUUID()
+  transfer.effectAllowed = 'copy'
+  transfer.setData(dragType, token)
+  if ('sourceUrl' in entry) transfer.setData('text/uri-list', entry.sourceUrl)
+  transfer.setData('text/plain', 'sourceUrl' in entry ? entry.sourceUrl : entry.title)
+  return { token, entry }
+}
+
+export function hasEntryDrag(transfer: DataTransfer) {
+  return transfer.types.includes(dragType) || transfer.types.includes('text/uri-list')
+    || transfer.types.includes('text/html') || transfer.types.includes('text/plain')
+}
+
+export function readEntryDrag(transfer: DataTransfer, drag: ReturnType<typeof writeEntryDrag> | null) {
+  if (drag && drag.token === transfer.getData(dragType)) return drag.entry
+  return readDroppedBilibili(transfer)
 }

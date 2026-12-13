@@ -1,10 +1,14 @@
 import { StrictMode, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import type { FormEvent, MouseEvent, ReactNode } from 'react'
+import type { DragEvent, FormEvent, MouseEvent } from 'react'
 import { createRoot } from 'react-dom/client'
-import { nameSelectedVideo, parseLrc, readLibrary, resolveVideo, saveLibrary, searchSongs, trackFor, videoKey } from './library'
+import { useOfficialPlayer } from './useOfficialPlayer'
+import { playbackModes, usePlaybackOrder } from './playbackOrder'
+import type { PlaybackMode } from './playbackOrder'
+import { PlaybackPosition, rangeProgress } from './PlaybackPosition'
+import { importPlaylists, nameSelectedVideo, parseLrc, playlistArchive, readLibrary, resolveVideo, saveLibrary, searchSongs, trackFor, videoKey } from './library'
 import type { BilibiliVideo, Playlist, Song, Track } from './library'
 import { BilibiliSearch } from './BilibiliSearch'
-import { bilibiliLinkInText } from './bilibiliDrop'
+import { bilibiliLinkInText, hasEntryDrag, readEntryDrag, writeEntryDrag } from './bilibiliDrop'
 import type { BilibiliSelection } from './bilibiliDrop'
 import { PlaylistPicker } from './PlaylistPicker'
 import type { PlaylistDestination } from './PlaylistPicker'
@@ -12,6 +16,7 @@ import { MusicResults } from './MusicResults'
 import type { ResultGroup, ResultRow } from './MusicResults'
 import { QuickTrackMenu } from './QuickTrackMenu'
 import { PlayerIcon } from './PlayerIcon'
+import { TrackArtwork } from './TrackArtwork'
 import { listLocalAudio, removeLocalAudio, saveLocalAudio } from './localAudio'
 import type { StoredLocalAudio } from './localAudio'
 import './style.css'
@@ -68,24 +73,33 @@ function storeVideo(videos: BilibiliVideo[], clip: BilibiliVideo) {
     : [...videos, clip]
 }
 
-function formatTime(time: number) {
-  const seconds = Math.floor(time)
-  return Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0')
-}
-
 function describeTrack(track: Track) {
   return [track.artist, track.label].filter(Boolean).join(' · ')
 }
 
 function RecordArt({ compact = false }: { compact?: boolean }) {
-  return <span className={compact ? 'record-art compact' : 'record-art'} aria-hidden="true"><span /></span>
+  return <span className={compact ? 'record-art compact' : 'record-art'} aria-hidden="true">
+    <span />
+    {!compact && <svg className="tonearm" viewBox="0 0 100 100" fill="none">
+      <circle cx="87" cy="16" r="5" fill="#3a334f" stroke="#f0edfa" strokeWidth="0.8" />
+      <circle cx="87" cy="16" r="3" fill="#a7a1be" />
+      <path d="M87 11V45Q87 51 83 55L72 67" stroke="#514767" strokeWidth="2" />
+      <path d="M86.7 11V45Q86.7 51 82.7 55L71.7 67" stroke="#f6f3ff" strokeWidth="1" />
+      <path d="M87 10V15" stroke="#272039" strokeWidth="3.5" />
+      <rect x="70" y="62" width="4.4" height="10" rx="1.2" fill="#29243b" transform="rotate(43 72 67)" />
+    </svg>}
+  </span>
 }
 
-function officialPlaybackUrl(clip: BilibiliVideo) {
-  const url = new URL(clip.embedUrl)
-  url.searchParams.set('autoplay', '1')
-  url.searchParams.set('muted', '0')
-  return url.href
+function ModePicker({ mode, change }: { mode: PlaybackMode; change: (mode: PlaybackMode) => void }) {
+  return <label className="playback-mode" data-mode={mode} title={'播放模式 · ' + playbackModes[mode]}>
+    <PlayerIcon name={mode === 'shuffle' ? 'shuffle' : mode === 'order' ? 'queue' : 'repeat'} size={16} />
+    <span aria-hidden="true">{playbackModes[mode]}</span>
+    <PlayerIcon name="down" size={13} />
+    <select aria-label="播放模式" value={mode} onChange={event => change(event.target.value as PlaybackMode)}>
+      {Object.entries(playbackModes).map(([key, name]) => <option key={key} value={key}>{name}</option>)}
+    </select>
+  </label>
 }
 
 function resultGroups(songs: Song[], savedVideos: Map<string, BilibiliVideo>, device: Map<string, Track>, query: string): ResultGroup[] {
@@ -189,9 +203,9 @@ function App() {
   const [panel, setPanel] = useState<Panel>('catalog')
   const [inspector, setInspector] = useState<Inspector>('now')
   const [inspectorOpen, setInspectorOpen] = useState(false)
-  const [repeatOne, setRepeatOne] = useState(false)
+  const [expandedVideo, setExpandedVideo] = useState<string | null>(null)
   const [muted, setMuted] = useState(false)
-  const [playlistId, setPlaylistId] = useState<string | null>(null)
+  const [playlistId, setPlaylistId] = useState<string | null>(() => library.playlists[0]?.id ?? null)
   const [playlistEntry, setPlaylistEntry] = useState<PlaylistEntry | null>(null)
   const [createWithTrack, setCreateWithTrack] = useState(false)
   const [trackMenu, setTrackMenu] = useState<{ entry: PlaylistEntry; x: number; y: number; trigger: HTMLElement | null; playlistOnly: boolean } | null>(null)
@@ -209,9 +223,6 @@ function App() {
   const [videoPending, setVideoPending] = useState(0)
   const [videoError, setVideoError] = useState('')
   const [nativeSelectionError, setNativeSelectionError] = useState('')
-  const [importTargetId, setImportTargetId] = useState('')
-  const [recentImports, setRecentImports] = useState<string[]>([])
-  const [importNotice, setImportNotice] = useState('')
   const [videoTitleDraft, setVideoTitleDraft] = useState<string | null>(null)
   const [fileError, setFileError] = useState('')
   const [fileBusy, setFileBusy] = useState(false)
@@ -221,7 +232,10 @@ function App() {
   const [currentTime, setCurrentTime] = useState(0)
   const [duration, setDuration] = useState(0)
   const [volume, setVolume] = useState(1)
+  const linkedVolume = useRef<string | null>(null)
   const [playbackStatus, setPlaybackStatus] = useState<PlaybackStatus>('已暂停')
+  const drag = useRef<ReturnType<typeof writeEntryDrag> | null>(null)
+  const [dropTarget, setDropTarget] = useState<string | null>(null)
   const audio = useRef<HTMLAudioElement>(null)
   const resolveQueue = useRef(Promise.resolve())
   const libraryRef = useRef(library)
@@ -231,6 +245,7 @@ function App() {
   const mainView = useRef<HTMLDivElement>(null)
   const queryField = useRef<HTMLInputElement>(null)
   const playlistNameField = useRef<HTMLInputElement>(null)
+  const archiveField = useRef<HTMLInputElement>(null)
   const localImport = useRef<HTMLDialogElement>(null)
   const activeTrack = useRef<Track | null>(null)
   const objectUrls = useRef(new Map<string, string>())
@@ -243,23 +258,24 @@ function App() {
   const isPlayable = (key: string) => !!records.get(key)?.audioUrl || videos.has(key)
   const current = currentKey ? records.get(currentKey) : undefined
   const currentBilibili = currentKey ? videos.get(currentKey) : undefined
-  const currentVideo = current?.audioUrl ? undefined : currentBilibili
+  const usingOfficial = !!currentBilibili && !current?.audioUrl
   const currentEntry = currentBilibili ?? current
   const currentTitle = currentBilibili?.title ?? current?.title
-  const queue = library.queue.filter(isPlayable)
+  const queue = useMemo(() => library.queue.filter(key => !!records.get(key)?.audioUrl || videos.has(key)),
+    [library.queue, records, videos])
+  const order = usePlaybackOrder(queue, currentKey, library.playbackMode)
   const settled = catalogResponse?.request === search
   const results = settled ? catalogResponse.songs : noCatalogResults
   const searchError = settled ? catalogResponse.error : undefined
   const loading = !settled
   const showBilibili = scope === 'bilibili' || scope === 'bilibili-fallback'
-  const nativeSearchUrl = showBilibili && search.query
-    ? 'https://search.bilibili.com/all?' + new URLSearchParams({ keyword: search.query })
-    : null
+  const showingSearchCards = showBilibili && !!search.query
   const videoBusy = videoPending > 0
 
   useLayoutEffect(() => { libraryRef.current = library }, [library])
 
-  useLayoutEffect(() => { mainView.current?.scrollTo(0, 0) }, [panel, search.submission])
+  const visiblePlaylist = panel === 'playlists' ? playlist?.id : null
+  useLayoutEffect(() => { mainView.current?.scrollTo(0, 0) }, [panel, search.submission, scope, visiblePlaylist])
 
   useEffect(() => {
     function focusSearch(event: KeyboardEvent) {
@@ -273,9 +289,22 @@ function App() {
 
   useEffect(() => {
     if (!playlistFeedback) return
-    const timeout = window.setTimeout(() => setPlaylistFeedback(''), 3200)
+    const timeout = window.setTimeout(() => setPlaylistFeedback(''), 5500)
     return () => window.clearTimeout(timeout)
   }, [playlistFeedback])
+
+  useEffect(() => {
+    function clearDropTarget() {
+      drag.current = null
+      setDropTarget(null)
+    }
+    window.addEventListener('dragend', clearDropTarget)
+    window.addEventListener('drop', clearDropTarget)
+    return () => {
+      window.removeEventListener('dragend', clearDropTarget)
+      window.removeEventListener('drop', clearDropTarget)
+    }
+  }, [])
 
   useEffect(() => {
     const request = new AbortController()
@@ -302,12 +331,6 @@ function App() {
   useEffect(() => {
     setStorageAvailable(saveLibrary(library))
   }, [library])
-
-  useEffect(() => {
-    if (!playlistFeedback) return
-    const timeout = window.setTimeout(() => setPlaylistFeedback(''), 5500)
-    return () => window.clearTimeout(timeout)
-  }, [playlistFeedback])
 
   useEffect(() => {
     let mounted = true
@@ -344,6 +367,7 @@ function App() {
 
   function setCurrentKey(key: string | null) {
     currentKeyRef.current = key
+    setExpandedVideo(null)
     setSelectedKey(key)
   }
 
@@ -354,13 +378,14 @@ function App() {
     const submitted = query.trim()
     const directLink = bilibiliLinkInText(submitted)
     if (directLink) {
-      if (nativeSearchUrl) addDiscoveredVideo({ url: directLink.href }, destinationId)
+      if (showingSearchCards) addDiscoveredVideo({ url: directLink.href })
       else collectVideo(directLink.href)
     }
     else startSearch(submitted, scope === 'bilibili' ? 'bilibili' : 'auto')
   }
 
   function startSearch(term: string, source: SearchScope) {
+    setNativeSelectionError('')
     const request = { query: term, submission: submittedSearchRef.current.submission + 1 }
     submittedSearchRef.current = request
     setSearch(request)
@@ -383,8 +408,8 @@ function App() {
     event.stopPropagation()
     const bounds = event.currentTarget.getBoundingClientRect()
     const usePointer = event.type === 'contextmenu' && !!(event.clientX || event.clientY)
-    const trigger = event.currentTarget instanceof HTMLButtonElement ? event.currentTarget
-      : event.currentTarget.querySelector<HTMLElement>('button')
+    const trigger = (event.target instanceof Element && event.target.closest('button'))
+      || event.currentTarget.querySelector<HTMLButtonElement>('button')
     setTrackMenu({ entry, playlistOnly, trigger, x: usePointer ? event.clientX : bounds.left,
       y: usePointer ? event.clientY : bounds.bottom + 4 })
   }
@@ -438,30 +463,20 @@ function App() {
     setCurrentKey(null)
   }
 
-  function adjacentEntry(direction: -1 | 1) {
-    if (queue.length === 0) return undefined
-    const index = currentKey ? queue.indexOf(currentKey) : -1
-    if (index < 0) return queue[direction === 1 ? 0 : queue.length - 1]
-    const next = index + direction
-    if (next >= 0 && next < queue.length) return queue[next]
-    if (library.wrapQueue && (queue.length > 1 || !currentVideo)) return queue[(next + queue.length) % queue.length]
-  }
-
-  function fillVideoTitle(clip: BilibiliVideo) {
+  function fillVideoMetadata(clip: BilibiliVideo) {
     const key = videoKey(clip)
     const requests = lookingUpTitles.current
-    if (clip.sourceTitle || (clip.title !== clip.bvid && clip.title !== `${clip.bvid} · P${clip.page}`) || requests.has(key)) return
+    const needsTitle = !clip.sourceTitle && (clip.title === clip.bvid || clip.title === `${clip.bvid} · P${clip.page}`)
+    if ((!needsTitle && clip.durationSeconds) || requests.has(key)) return
     requests.add(key)
 
-    function addTitle(item: BilibiliVideo, title: string): BilibiliVideo {
-      return videoKey(item) === key && !item.sourceTitle ? nameSelectedVideo(item, item, title) : item
-    }
-
     void resolveVideo(clip.sourceUrl, true).then(resolved => {
-      const title = resolved.sourceTitle
-      if (!title) return
-      setLibrary(previous => ({ ...previous, videos: previous.videos.map(item => addTitle(item, title)) }))
-      setPlaylistEntry(current => current && !('key' in current) ? addTitle(current, title) : current)
+      if (!resolved.sourceTitle && !resolved.durationSeconds) return
+      setLibrary(previous => ({ ...previous, videos: previous.videos.map(item =>
+        videoKey(item) !== key ? item : {
+          ...nameSelectedVideo(item, item, item.sourceTitle ?? resolved.sourceTitle),
+          durationSeconds: item.durationSeconds ?? resolved.durationSeconds, coverUrl: item.coverUrl ?? resolved.coverUrl,
+        }) }))
     }).catch(() => {}).finally(() => requests.delete(key))
   }
 
@@ -469,18 +484,30 @@ function App() {
     const key = videoKey(clip)
     const saved = videos.get(key)
     const video = nameSelectedVideo(clip, saved, clip.sourceTitle)
+    const attached = records.get(key)
+    if (currentKey === key) {
+      if (attached?.audioUrl && !audio.current?.paused) {
+        audio.current?.pause()
+        return
+      }
+      if (usingOfficial) {
+        if (official.error) official.reconnect()
+        else if (media) official.send({ action: playing ? 'pause' : 'play' })
+        else revealPlayer()
+        return
+      }
+    }
     setLibrary(previous => ({
       ...previous,
       videos: storeVideo(previous.videos, video),
       queue: appendKey(previous.queue, key),
     }))
-    fillVideoTitle(video)
-    const attached = records.get(key)
+    fillVideoMetadata(video)
     if (attached?.audioUrl) {
       playTrack(attached)
-    } else if (currentKey !== key) {
-      resetAudio()
+    } else {
       setVideoTitleDraft(null)
+      resetAudio()
       setCurrentKey(key)
       showInspector('now')
     }
@@ -499,6 +526,7 @@ function App() {
   function playNext(entry: PlaylistEntry) {
     const key = entryKey(entry)
     if (key === currentKey) return
+    order.insertNext(key)
     setLibrary(previous => {
       const queue = previous.queue.filter(item => item !== key)
       queue.splice(currentKey ? queue.indexOf(currentKey) + 1 : 0, 0, key)
@@ -508,28 +536,28 @@ function App() {
     setPlaylistFeedback('下一首 · ' + entry.title)
   }
 
-  function shuffleQueue() {
-    setLibrary(previous => {
-      const rest = previous.queue.filter(key => key !== currentKey)
-      for (let index = rest.length - 1; index > 0; index--) {
-        const destination = Math.floor(Math.random() * (index + 1))
-        const item = rest[destination]
-        rest[destination] = rest[index]
-        rest[index] = item
-      }
-      return { ...previous, queue: currentKey && previous.queue.includes(currentKey) ? [currentKey, ...rest] : rest }
-    })
-    setPlaylistFeedback('已打乱播放队列')
+  function changeMode(playbackMode: PlaybackMode) {
+    setLibrary(previous => ({ ...previous, playbackMode }))
   }
 
-  function toggleRepeat() {
-    if (repeatOne && current?.audioUrl) {
-      setRepeatOne(false)
-      return
+  function restartTrack() {
+    if (usingOfficial) official.send({ action: 'restart' })
+    else if (current?.audioUrl && audio.current) {
+      audio.current.currentTime = 0
+      playTrack(current)
     }
-    const wasWrapping = library.wrapQueue
-    setRepeatOne(wasWrapping && !!current?.audioUrl)
-    setLibrary(previous => ({ ...previous, wrapQueue: !wasWrapping }))
+  }
+
+  function stepTrack(direction: -1 | 1) {
+    const key = order.step(direction)
+    if (key === currentKey) restartTrack()
+    else if (key) playEntry(key)
+  }
+
+  function finishTrack(key: string) {
+    if (currentKeyRef.current !== key || currentKey !== key) return
+    if (library.playbackMode === 'one') restartTrack()
+    else if (order.afterEnd) stepTrack(1)
   }
 
   function toggleMute() {
@@ -541,6 +569,58 @@ function App() {
     }
     player.muted = volume !== 0 && !muted
     setMuted(player.muted)
+  }
+
+  function toggleDockPlayback() {
+    if (usingOfficial) {
+      if (official.error) official.reconnect()
+      else if (media) official.send({ action: media.ended ? 'restart' : playing ? 'pause' : 'play' })
+      else if (jumpOnly) {
+        revealPlayer()
+        setExpandedVideo(expanded ? null : currentKey)
+      }
+      return
+    }
+    if (dockPauses) audio.current?.pause()
+    else {
+      if (currentKey) playEntry(currentKey)
+      else stepTrack(1)
+    }
+  }
+
+  function seekInDock(position: number) {
+    if (usingOfficial) {
+      if (jumpOnly) revealPlayer()
+      official.seek(position)
+      return
+    }
+    const player = audio.current
+    if (!player) return
+    try {
+      player.currentTime = position
+      setCurrentTime(player.currentTime)
+    } catch {
+      // The media has not loaded a seekable source yet.
+    }
+  }
+
+  function changeDockVolume(nextVolume: number) {
+    if (usingOfficial) {
+      official.send({ action: 'volume', value: nextVolume })
+      return
+    }
+    if (audio.current) {
+      audio.current.volume = nextVolume
+      audio.current.muted = false
+    }
+    setMuted(false)
+    setVolume(nextVolume)
+  }
+
+  function toggleDockMute() {
+    if (!usingOfficial) return toggleMute()
+    if (dockVolume === 0) official.send({ action: 'volume', value: 1 })
+    else official.send({ action: 'mute', value: !dockMuted })
   }
 
   function playEntry(key: string) {
@@ -583,7 +663,7 @@ function App() {
     setVideoPending(previous => previous + 1)
     showError('')
     resolveQueue.current = resolveQueue.current.then(async () => {
-      const resolved = await resolveVideo(selection.url, !selection.title?.trim())
+      const resolved = await resolveVideo(selection.url, true)
       const saved = libraryRef.current.videos.find(item => videoKey(item) === videoKey(resolved))
       ready(nameSelectedVideo(resolved, saved, selection.title))
     }).catch((error: unknown) => {
@@ -593,8 +673,13 @@ function App() {
 
   function collectVideo(input: string) {
     if (!input) return
+    const link = bilibiliLinkInText(input)
+    if (!link) {
+      setVideoError('未找到 B 站视频链接、分享短链或 BV 号。')
+      return
+    }
     const searchAtImport = submittedSearchRef.current
-    resolveSelection({ url: input }, clip => {
+    resolveSelection({ url: link.href }, clip => {
       setLibrary(previous => ({ ...previous, videos: storeVideo(previous.videos, clip) }))
       setVideoInput('')
       if (searchAtImport === submittedSearchRef.current) {
@@ -610,31 +695,51 @@ function App() {
     collectVideo(videoInput.trim())
   }
 
-  function addDiscoveredVideo(selection: BilibiliSelection, destinationId: string, choosePlaylist = false) {
+  function addDiscoveredVideo(selection: BilibiliSelection) {
     resolveSelection(selection, clip => {
-      const key = videoKey(clip)
-      const currentLibrary = libraryRef.current
-      const destination = currentLibrary.playlists.find(item => item.id === destinationId)
-      const alreadySaved = currentLibrary.videos.some(item => videoKey(item) === key)
-      setLibrary(previous => {
-        const saved = previous.videos.find(item => videoKey(item) === key)
-        const item = saved ? nameSelectedVideo(saved, saved, clip.sourceTitle) : clip
-        return { ...previous, videos: storeVideo(previous.videos, item),
-          playlists: destinationId ? previous.playlists.map(list => list.id === destinationId
-            ? { ...list, tracks: appendKey(list.tracks, key) } : list) : previous.playlists }
-      })
-      setRecentImports(previous => [key, ...previous.filter(item => item !== key)].slice(0, 4))
-      setVideoInput(previous => previous.trim() === selection.url ? '' : previous)
       setNativeSelectionError('')
-      if (destination) {
-        setImportNotice(destination.tracks.includes(key) ? '已在「' + destination.name + '」中'
-          : '已加入「' + destination.name + '」')
-      } else {
-        setImportNotice(destinationId ? '该歌单已不可用，曲目已存到曲库。'
-          : alreadySaved ? '已在曲库中' : '已加入曲库')
-        if (choosePlaylist && !destinationId) openPlaylistPicker(clip)
-      }
+      openPlaylistPicker(clip, libraryRef.current.playlists.length === 0)
     }, setNativeSelectionError)
+  }
+
+  function startEntryDrag(event: DragEvent<HTMLElement>, entry: PlaylistEntry) {
+    drag.current = writeEntryDrag(event.dataTransfer, entry)
+  }
+
+  function dragOverTarget(event: DragEvent<HTMLElement>, target: string) {
+    if (!hasEntryDrag(event.dataTransfer)) return
+    event.preventDefault()
+    event.dataTransfer.dropEffect = 'copy'
+    setDropTarget(target)
+  }
+
+  function dragLeaveTarget(event: DragEvent<HTMLElement>, target: string) {
+    const next = event.relatedTarget
+    if (next instanceof Node && event.currentTarget.contains(next)) return
+    setDropTarget(current => current === target ? null : current)
+  }
+
+  function dropEntry(event: DragEvent<HTMLElement>, receive: (entry: PlaylistEntry) => void) {
+    event.preventDefault()
+    event.stopPropagation()
+    const selected = readEntryDrag(event.dataTransfer, drag.current)
+    drag.current = null
+    setDropTarget(null)
+    if (!selected) {
+      setPlaylistFeedback('没有识别到曲目，请拖动搜索结果或 B 站视频链接。')
+    } else if ('url' in selected) {
+      resolveSelection(selected, receive, setPlaylistFeedback)
+    } else {
+      receive(selected)
+    }
+  }
+
+  function dropOnPlaylist(event: DragEvent<HTMLElement>, id: string) {
+    dropEntry(event, entry => addEntryToPlaylist(entry, { id }))
+  }
+
+  function dropOnQueue(event: DragEvent<HTMLElement>) {
+    dropEntry(event, entry => 'key' in entry ? addToQueue(entry) : addVideoToQueue(entry))
   }
 
   function openAudioAttachment(clip: BilibiliVideo) {
@@ -725,6 +830,29 @@ function App() {
     }
   }
 
+  function exportPlaylists() {
+    const url = URL.createObjectURL(new Blob([playlistArchive(library)], { type: 'application/json' }))
+    const link = document.createElement('a')
+    link.href = url
+    link.download = 'Music-Player-歌单.json'
+    link.click()
+    window.setTimeout(() => URL.revokeObjectURL(url), 10000)
+  }
+
+  async function restorePlaylists(file: File) {
+    try {
+      if (file.size > 5 * 1024 * 1024) return setPlaylistFeedback('歌单文件超过 5 MB。')
+      const text = await file.text()
+      const updated = importPlaylists(text, libraryRef.current, records)
+      if (!saveLibrary(updated)) return setPlaylistFeedback('浏览器存储空间不足，未导入歌单。')
+      setLibrary(updated)
+      setPlaylistId(updated.playlists[0]?.id ?? null)
+      setPlaylistFeedback('已合并歌单和 B 站曲目，原有曲目已保留。')
+    } catch {
+      setPlaylistFeedback('请使用本播放器导出的 JSON 歌单文件。')
+    }
+  }
+
   function createPlaylist(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     const form = event.currentTarget
@@ -743,19 +871,26 @@ function App() {
   }
 
   function addEntryToPlaylist(entry: PlaylistEntry, choice: PlaylistDestination) {
-    const track = 'key' in entry
-    const key = track ? entry.key : videoKey(entry)
-    const destination = 'id' in choice ? library.playlists.find(item => item.id === choice.id)
-      : { id: crypto.randomUUID(), name: choice.name, tracks: [] }
-    if (!destination) return
-    setLibrary(previous => ({
-      ...previous,
-      videos: track || previous.videos.some(video => videoKey(video) === key)
-        ? previous.videos : [...previous.videos, entry],
-      playlists: 'id' in choice ? previous.playlists.map(item => item.id === destination.id
+    const key = entryKey(entry)
+    const destination = 'id' in choice ? libraryRef.current.playlists.find(item => item.id === choice.id)
+      : { id: crypto.randomUUID(), name: choice.name, tracks: [] as string[] }
+    if (!destination) {
+      setPlaylistFeedback('目标歌单已删除，请重新选择。')
+      return
+    }
+    if (destination.tracks.includes(key)) {
+      setPlaylistFeedback('「' + entry.title + '」已在「' + destination.name + '」中')
+      return
+    }
+    setLibrary(previous => {
+      const saved = previous.videos.find(item => videoKey(item) === key)
+      const videos = 'key' in entry ? previous.videos
+        : storeVideo(previous.videos, nameSelectedVideo(entry, saved))
+      const playlists = 'id' in choice ? previous.playlists.map(item => item.id === destination.id
         ? { ...item, tracks: appendKey(item.tracks, key) } : item)
-        : [...previous.playlists, { ...destination, tracks: [key] }],
-    }))
+        : [...previous.playlists, { ...destination, tracks: [key] }]
+      return { ...previous, videos, playlists }
+    })
     setPlaylistId(destination.id)
     setPlaylistFeedback('已将「' + entry.title + '」加入「' + destination.name + '」')
   }
@@ -777,7 +912,7 @@ function App() {
 
   function playPlaylist(selected: Playlist, startKey?: string) {
     const tracks = selected.tracks.filter(isPlayable)
-    const first = startKey ?? tracks[0]
+    const first = order.startPlaylist(tracks, startKey)
     if (!first || !tracks.includes(first)) return
     setLibrary(previous => ({ ...previous, queue: tracks }))
     playEntry(first)
@@ -800,10 +935,10 @@ function App() {
     const entry = clip ?? track
     if (!entry) return null
     return <li className={'track-row' + (currentKey === key ? ' selected' : '')} key={key}
-      onContextMenu={event => openTrackMenu(entry, event)}>
+      draggable onDragStart={event => startEntryDrag(event, entry)} onContextMenu={event => openTrackMenu(entry, event)}>
       <button type="button" className="track-select" aria-current={currentKey === key ? 'true' : undefined}
         onClick={options.onPlay ?? (() => playEntry(key))}>
-        <span className="track-mark"><PlayerIcon name={track?.audioUrl ? 'music' : 'video'} size={16} /></span>
+        <TrackArtwork id={key} cover={clip?.coverUrl} />
         <span className="track-copy"><strong title={entry.title}>{entry.title}</strong>
           <small>{track?.audioUrl ? describeTrack(track) : clip?.artist || 'B 站官方播放'}</small></span>
       </button>
@@ -822,13 +957,55 @@ function App() {
     </li>
   }
 
-  const previousEntry = adjacentEntry(-1)
-  const nextEntry = adjacentEntry(1)
-  const playing = playbackStatus === '正在播放' || playbackStatus === '正在缓冲'
-  const mainButtonPauses = playing || playbackStatus === '正在加载'
+  function rememberPlayed(key: string) {
+    if (key !== currentKeyRef.current) return
+    setLibrary(previous => previous.history[0] === key ? previous
+      : { ...previous, history: [key, ...previous.history.filter(item => item !== key)].slice(0, 30) })
+  }
+
+  const official = useOfficialPlayer(usingOfficial ? currentBilibili : undefined, rememberPlayed, finishTrack,
+    () => setPlaylistFeedback('B 站暂时无法响应，请检查官方播放器中的提示。'))
+  const media = official.media
+  // Carry the user's volume between the two real players, including automatic next.
+  useEffect(() => {
+    if (!usingOfficial) {
+      linkedVolume.current = null
+      return
+    }
+    if (!media) return
+    if (linkedVolume.current !== currentKey) {
+      linkedVolume.current = currentKey
+      if (volume !== 1 || muted) {
+        official.send({ action: 'volume', value: volume })
+        if (muted) official.send({ action: 'mute', value: true })
+        return
+      }
+    }
+    if (audio.current) {
+      audio.current.volume = media.volume
+      audio.current.muted = media.muted
+    }
+    setVolume(media.volume)
+    setMuted(media.muted)
+  }, [usingOfficial, currentKey, media?.volume, media?.muted])
+
+  const jumpOnly = usingOfficial && official.inlineOnly
+  const expanded = usingOfficial && inspector === 'now' && expandedVideo === currentKey
+  const playing = usingOfficial ? !!media && !media.paused && !media.ended
+    : playbackStatus === '正在播放' || playbackStatus === '正在缓冲'
+  const playingKey = playing ? currentKey : null
+  const dockPauses = playing || (!usingOfficial && playbackStatus === '正在加载')
+  const dockPosition = usingOfficial ? media?.position ?? official.position : currentTime
+  const dockDuration = usingOfficial ? media?.duration ?? currentBilibili?.durationSeconds ?? 0 : duration
+  const canSeek = dockDuration > 0 && (usingOfficial ? jumpOnly || media?.seekable : !!current?.audioUrl)
+  const dockVolume = media?.volume ?? volume
+  const dockMuted = (media?.muted ?? muted) || dockVolume === 0
+  const dockStatus = !currentEntry ? '' : !usingOfficial ? playbackStatus
+    : !media ? official.error ? '未连接' : jumpOnly ? '视频内控制' : '正在加载'
+    : media.ended ? '播放结束' : media.paused ? '已暂停' : media.buffering ? '正在缓冲' : '正在播放'
   const nowPlayingSource = current?.audioUrl ? describeTrack(current)
-    : [currentBilibili?.artist, 'B 站官方播放'].filter(Boolean).join(' · ')
-  const nextTitle = nextEntry ? videos.get(nextEntry)?.title ?? records.get(nextEntry)?.title : undefined
+    : currentBilibili ? [currentBilibili.artist, 'B 站'].filter((item, i, all) => item && all.indexOf(item) === i).join(' · ') : ''
+  const nextTitle = order.afterEnd ? videos.get(order.afterEnd)?.title ?? records.get(order.afterEnd)?.title : undefined
   const videoImportProps = {
     input: videoInput, busy: videoBusy, error: videoError, onInput: setVideoInput, onSubmit: importVideo,
   }
@@ -840,16 +1017,10 @@ function App() {
     if (noLocalMatch) setScope(previous => previous === 'auto' ? 'bilibili-fallback' : previous)
   }, [noLocalMatch])
 
-  const destinationId = library.playlists.some(item => item.id === importTargetId) ? importTargetId : ''
-  const recentVideos = recentImports.flatMap(key => {
-    const clip = videos.get(key)
-    return clip ? [clip] : []
-  })
   const menuVideo = trackMenu && !('key' in trackMenu.entry) ? trackMenu.entry : null
 
   const featured = groups.flatMap(group => group.rows).find(row => row.audio)
     ?? groups[0]?.rows[0]
-  const activeRepeat = current?.audioUrl && repeatOne ? '单曲循环' : library.wrapQueue ? '队列循环' : undefined
 
   function openLocalImport() {
     setFileError('')
@@ -861,10 +1032,10 @@ function App() {
     setInspectorOpen(false)
   }
 
-  return <div className="app-shell">
+  return <div className="app-shell" data-video-expanded={expanded || undefined}>
     <aside className="sidebar">
       <button type="button" className="brand" onClick={() => navigateTo('catalog')} aria-label="Music Player · 曲库">
-        <span className="brand-mark"><PlayerIcon name="headphones" size={21} /></span>
+        <span className="brand-mark"><PlayerIcon name="waveform" size={22} /></span>
         <strong>Music Player</strong>
       </button>
       <nav className="sidebar-nav" aria-label="音乐资料库">
@@ -876,8 +1047,11 @@ function App() {
         </button>)}
       </nav>
       <div className="sidebar-playlists">
-        <div className="sidebar-playlists-heading">
-          <p className="sidebar-label">我的歌单</p>
+        <div className={'sidebar-playlists-heading' + (dropTarget === 'new' ? ' drop-target' : '')}
+          onDragEnter={event => dragOverTarget(event, 'new')} onDragOver={event => dragOverTarget(event, 'new')}
+          onDragLeave={event => dragLeaveTarget(event, 'new')}
+          onDrop={event => dropEntry(event, entry => openPlaylistPicker(entry, true))}>
+          <p className="sidebar-label">{dropTarget === 'new' ? '松开新建歌单' : '我的歌单'}</p>
           <button type="button" className="icon-button" title="新建歌单" aria-label="前往新建歌单"
             onClick={() => {
               navigateTo('playlists')
@@ -885,16 +1059,22 @@ function App() {
             }}><PlayerIcon name="plus" size={17} /></button>
         </div>
         {library.playlists.length ? <ul>{library.playlists.map(item => <li key={item.id}>
-          <button type="button" className={'sidebar-list-item' + (panel === 'playlists' && playlist?.id === item.id ? ' current' : '')}
+          <button type="button" className={'sidebar-list-item' + (panel === 'playlists' && playlist?.id === item.id ? ' current' : '')
+            + (dropTarget === item.id ? ' drop-target' : '')}
+            onDragEnter={event => dragOverTarget(event, item.id)} onDragOver={event => dragOverTarget(event, item.id)}
+            onDragLeave={event => dragLeaveTarget(event, item.id)} onDrop={event => dropOnPlaylist(event, item.id)}
             onClick={() => { setPlaylistId(item.id); navigateTo('playlists') }}>
-            <PlayerIcon name="playlist" size={16} /><span title={item.name}>{item.name}</span>
+            {item.tracks.length ? <TrackArtwork id={item.tracks[0]} cover={videos.get(item.tracks[0])?.coverUrl} />
+              : <PlayerIcon name="playlist" size={16} />}
+            <span className="sidebar-playlist-title" title={item.name}>{item.name}</span>
+            <small className="drop-label">{dropTarget === item.id ? '松开加入' : item.tracks.length}</small>
           </button>
-        </li>)}</ul> : <p className="sidebar-empty">还没有歌单</p>}
+        </li>)}</ul> : <div className={'sidebar-empty' + (dropTarget === 'new' ? ' drop-target' : '')}
+          onDragEnter={event => dragOverTarget(event, 'new')} onDragOver={event => dragOverTarget(event, 'new')}
+          onDragLeave={event => dragLeaveTarget(event, 'new')}
+          onDrop={event => dropEntry(event, entry => openPlaylistPicker(entry, true))}>拖到这里新建歌单</div>}
       </div>
-      <div className="sidebar-footer">
-        <button type="button" className="nav-item" onClick={openLocalImport}><PlayerIcon name="import" /><span>导入本地音频</span></button>
-        {!storageAvailable && <p role="status">浏览器存储不可用。</p>}
-      </div>
+      {!storageAvailable && <div className="sidebar-footer"><p role="status">浏览器存储不可用。</p></div>}
     </aside>
 
     <main className="app-main">
@@ -917,12 +1097,12 @@ function App() {
           <h1>{panels.find(item => item.id === panel)?.label}</h1>
           {panel === 'catalog' && <div className="search-scope" role="group" aria-label="搜索范围">
             <button type="button" aria-pressed={!showBilibili} onClick={() => selectScope(query.trim(), 'catalog')}>已收录与导入</button>
-            <button type="button" aria-pressed={showBilibili} onClick={() => selectScope(query.trim(), 'bilibili')}>B 站原始结果</button>
+            <button type="button" aria-pressed={showBilibili} onClick={() => selectScope(query.trim(), 'bilibili')}>B 站搜索</button>
           </div>}
         </header>
         {panel === 'catalog' && <>
           {!search.query && !showBilibili && featured && <section className="library-feature" aria-labelledby="feature-title">
-            <p>曲库精选</p>
+            <p><PlayerIcon name="waveform" size={16} /> 曲库精选</p>
             <h2 id="feature-title">{featured.entry.title}</h2>
             <p className="feature-source">{[featured.artist, featured.detail].filter(Boolean).join(' · ')}</p>
             <div className="feature-actions">
@@ -937,17 +1117,11 @@ function App() {
           </section>}
           {!showBilibili && (videoError || videoBusy) && <p className={videoError ? 'error' : 'empty-list'}
             role={videoError ? 'alert' : 'status'}>{videoError || '正在导入 B 站曲目…'}</p>}
-          {nativeSearchUrl ? <BilibiliSearch key={search.submission} url={nativeSearchUrl}
+          {showingSearchCards ? <BilibiliSearch key={search.submission} query={search.query}
             automatic={scope === 'bilibili-fallback' && resultCount === 0}
-            pending={videoPending} error={nativeSelectionError} notice={importNotice}
-            playlists={library.playlists} destinationId={destinationId} onDestination={setImportTargetId} recent={recentVideos}
-            onAdd={(selection, choosePlaylist) => addDiscoveredVideo(selection, destinationId, choosePlaylist)}
-            onPlay={playSelectedVideo} onPlaylist={(clip, event) => openTrackMenu(clip, event, true)}
-            manualImport={<VideoImportForm {...videoImportProps} error="" inputId="native-video-input" label="粘贴视频链接或 BV 号"
-              button="添加曲目" onSubmit={event => {
-                event.preventDefault()
-                if (videoInput.trim()) addDiscoveredVideo({ url: videoInput.trim() }, destinationId)
-              }} />} /> : showBilibili ? <div className="empty-state">
+            pending={videoPending} error={nativeSelectionError}
+            currentKey={currentKey} playingKey={playingKey} onAdd={addDiscoveredVideo}
+            onDrag={startEntryDrag} onPlay={playSelectedVideo} onMenu={openTrackMenu} /> : showBilibili ? <div className="empty-state">
             <span className="empty-mark"><PlayerIcon name="search" size={25} /></span>
             <h2>在 B 站找歌</h2>
             <p>输入歌名、歌手或视频链接。</p>
@@ -959,7 +1133,8 @@ function App() {
             </div>
             {loading ? <p className="owned-library-empty" role="status">正在加载曲库…</p>
               : searchError ? <p className="owned-library-empty error" role="alert">{searchError}</p>
-                : resultCount > 0 ? <MusicResults groups={groups} selected={currentKey} play={playResult} openMenu={openTrackMenu} />
+                : resultCount > 0 ? <MusicResults groups={groups} selected={currentKey} playing={playingKey}
+                    play={playResult} openMenu={openTrackMenu} onDrag={startEntryDrag} />
                   : <p className="owned-library-empty">曲库暂无匹配的曲目。</p>}
             {search.query && <div className="owned-library-quick">
               <button type="button" className="text-button" onClick={() => selectScope(search.query, 'bilibili')}>
@@ -975,21 +1150,42 @@ function App() {
             <input ref={playlistNameField} id="playlist-name" name="name" placeholder="新歌单名称" maxLength={64} required />
             <button type="submit" className="primary"><PlayerIcon name="plus" size={17} /> 新建歌单</button>
           </form>
+          <div className="playlist-portable">
+            <button type="button" className="text-button" onClick={exportPlaylists}
+              disabled={!library.playlists.length && !library.videos.length}>导出歌单</button>
+            <button type="button" className="text-button" onClick={() => archiveField.current?.click()}>导入歌单</button>
+            <input hidden ref={archiveField} type="file" accept=".json,application/json" aria-label="选择歌单备份" onChange={event => {
+              const file = event.currentTarget.files?.[0]
+              event.currentTarget.value = ''
+              if (file) void restorePlaylists(file)
+            }} />
+            <small>迁移 B 站曲目和歌单，同名歌单合并。音频文件留在原浏览器。</small>
+          </div>
           {library.playlists.length > 0 && <ul className="playlist-list" aria-label="本地歌单列表">
             {library.playlists.map(item => <li key={item.id}>
-              <button type="button" className={'playlist-button' + (playlist?.id === item.id ? ' selected' : '')}
-                aria-current={playlist?.id === item.id ? 'true' : undefined} onClick={() => setPlaylistId(item.id)}>
-                <span className="playlist-badge"><PlayerIcon name="playlist" size={21} /></span>
-                <span><strong title={item.name}>{item.name}</strong><small>{item.tracks.length} 首曲目</small></span>
+              <button type="button" className={'playlist-button' + (playlist?.id === item.id ? ' selected' : '')
+                + (dropTarget === item.id ? ' drop-target' : '')}
+                aria-current={playlist?.id === item.id ? 'true' : undefined}
+                onDragEnter={event => dragOverTarget(event, item.id)} onDragOver={event => dragOverTarget(event, item.id)}
+                onDragLeave={event => dragLeaveTarget(event, item.id)} onDrop={event => dropOnPlaylist(event, item.id)}
+                onClick={() => setPlaylistId(item.id)}>
+                {item.tracks.length ? <TrackArtwork id={item.tracks[0]} cover={videos.get(item.tracks[0])?.coverUrl} />
+                  : <span className="playlist-badge"><PlayerIcon name="playlist" size={21} /></span>}
+                <span><strong title={item.name}>{item.name}</strong>
+                  <small>{dropTarget === item.id ? '松开即可加入' : item.tracks.length + ' 首曲目'}</small></span>
                 <PlayerIcon name="chevron" size={15} />
               </button>
             </li>)}
           </ul>}
-          {playlist ? <section className="library-card playlist-detail" aria-label={'歌单 ' + playlist.name}>
+          {playlist ? <section className={'library-card playlist-detail' + (dropTarget === playlist.id ? ' drop-target' : '')}
+            aria-label={'歌单 ' + playlist.name}
+            onDragEnter={event => dragOverTarget(event, playlist.id)} onDragOver={event => dragOverTarget(event, playlist.id)}
+            onDragLeave={event => dragLeaveTarget(event, playlist.id)} onDrop={event => dropOnPlaylist(event, playlist.id)}>
             <div className="card-heading">
               <h2 title={playlist.name}>{playlist.name}</h2>
               <span className="count">{playlist.tracks.length} 首</span>
             </div>
+            {dropTarget === playlist.id && <p className="playlist-drop-hint" role="status">松开即可把 B 站曲目加入「{playlist.name}」</p>}
             <div className="playlist-actions">
               <button type="button" className="primary" disabled={!playlist.tracks.some(isPlayable)}
                 onClick={() => playPlaylist(playlist)}><PlayerIcon name="play" size={17} /> 播放歌单</button>
@@ -1042,7 +1238,7 @@ function App() {
         {panel === 'videos' && <>
           <section className="library-card import-card" aria-labelledby="video-import-heading">
             <h2 id="video-import-heading">通过链接导入</h2>
-            <VideoImportForm {...videoImportProps} inputId="video-input" label="BV 号或 B 站视频链接" button="导入曲库" />
+            <VideoImportForm {...videoImportProps} inputId="video-input" label="B 站分享链接或 BV 号" button="导入曲库" />
             <button type="button" className="text-button" onClick={() => {
               selectScope(query.trim(), 'bilibili')
               queryField.current?.focus()
@@ -1069,15 +1265,29 @@ function App() {
       </div>
       <div className="inspector-scroll">
         <section className="now-panel" ref={nowPlayingSection} tabIndex={-1} hidden={inspector !== 'now'} aria-labelledby="now-playing-title">
-          {currentVideo ? <div className="music-official-player">
-            <iframe key={currentVideo.embedUrl} title="B 站官方播放器" src={officialPlaybackUrl(currentVideo)}
-              allow="autoplay; fullscreen; picture-in-picture" allowFullScreen />
-          </div> : <RecordArt />}
+          {official.src ? <iframe title="B 站官方播放器" className="official-player" key={official.frameKey}
+            src={official.src} ref={official.frame} allow="autoplay; fullscreen; picture-in-picture"
+            allowFullScreen referrerPolicy="strict-origin-when-cross-origin" /> : currentBilibili?.coverUrl
+            ? <img className="now-cover" src={currentBilibili.coverUrl} alt="" referrerPolicy="no-referrer" />
+            : <RecordArt />}
           <div className="now-copy">
             <h2 id="now-playing-title" title={currentTitle}>{currentTitle ?? '未选择曲目'}</h2>
             <p>{currentTitle ? nowPlayingSource : '从曲库选择一首歌开始播放'}</p>
           </div>
-          {currentVideo && <p className="source-help">播放、进度和音量由 B 站官方控件负责。</p>}
+          {usingOfficial && <div className="official-controls">
+            <p className="source-help" role="status">{official.error ?? (media
+              ? official.external ? '底栏已同步 · B 站后台播放' : '底栏已同步 · B 站官方播放器'
+              : jumpOnly ? '仅视频播放。底栏可定位，自动切歌和循环需要联动。'
+                : official.external ? '正在连接 B 站后台播放器…' : '正在等待官方播放器加载…')}</p>
+            {!official.external && <button type="button" className="text-button" aria-pressed={expanded}
+              onClick={() => setExpandedVideo(expanded ? null : currentKey)}>
+              {expanded ? '收起' : '展开'}官方播放器
+            </button>}
+            {(official.error || jumpOnly) && official.canConnect &&
+              <button type="button" className="text-button" onClick={official.reconnect}>重新连接</button>}
+            {official.external && <button type="button" className="text-button"
+              onClick={official.useInline}>仅在网页视频内播放</button>}
+          </div>}
           {currentEntry && <div className="now-actions">
             <button type="button" className="secondary" aria-haspopup="menu"
               onClick={event => openTrackMenu(currentEntry, event, true)}><PlayerIcon name="plus" size={15} /> 加入歌单</button>
@@ -1096,25 +1306,23 @@ function App() {
           </details>}
           <button type="button" className="up-next-card" onClick={() => setInspector('queue')}>
             <span className="up-next-icon"><PlayerIcon name="queue" size={19} /></span>
-            <span><strong>{nextTitle && currentKey ? '下一首' : '播放队列'}</strong>
+            <span><strong>{nextTitle && currentKey ? order.afterEnd === currentKey ? '再次播放' : '下一首' : '播放队列'}</strong>
               <small>{nextTitle ?? (queue.length ? queue.length + ' 首曲目' : '暂无待播曲目')}</small></span>
             <PlayerIcon name="chevron" size={15} />
           </button>
         </section>
-        <section className="queue-panel" aria-labelledby="queue-heading" hidden={inspector !== 'queue'}>
+        <section className={'queue-panel' + (dropTarget === 'queue' ? ' drop-target' : '')} aria-labelledby="queue-heading"
+          hidden={inspector !== 'queue'} onDragEnter={event => dragOverTarget(event, 'queue')}
+          onDragOver={event => dragOverTarget(event, 'queue')} onDragLeave={event => dragLeaveTarget(event, 'queue')}
+          onDrop={dropOnQueue}>
           <div className="card-heading"><h2 id="queue-heading">待播曲目</h2><span className="count">{queue.length} 首</span></div>
+          {dropTarget === 'queue' && <p className="playlist-drop-hint" role="status">松开即可加入播放队列</p>}
           {queue.length ? <ul className="track-list">{queue.map((key, index) => libraryRow(key, {
             onRemove: () => removeFromQueue(key),
             onMove: direction => setLibrary(previous => ({ ...previous, queue: moveKey(previous.queue, key, direction) })),
             canMoveUp: index > 0, canMoveDown: index < queue.length - 1,
           }))}</ul> : <p className="empty-list">播放曲目，或通过曲目菜单添加到队列。</p>}
-          <div className="queue-options"><label>
-            <input type="checkbox" checked={library.wrapQueue} onChange={event => {
-              const wrapQueue = event.target.checked
-              setRepeatOne(false)
-              setLibrary(previous => ({ ...previous, wrapQueue }))
-            }} /> 队列循环
-          </label></div>
+          <div className="queue-options">播放模式 <ModePicker mode={library.playbackMode} change={changeMode} /></div>
         </section>
         {inspector === 'lyrics' && <Lyrics track={current?.audioUrl ? current : undefined} currentTime={currentTime} />}
       </div>
@@ -1122,7 +1330,7 @@ function App() {
 
 
     <footer className="music-dock" aria-label="播放器">
-      <audio ref={audio} preload="metadata" loop={activeRepeat === '单曲循环'}
+      <audio ref={audio} preload="metadata"
         onLoadedMetadata={event => setDuration(Number.isFinite(event.currentTarget.duration) ? event.currentTarget.duration : 0)}
         onDurationChange={event => setDuration(Number.isFinite(event.currentTarget.duration) ? event.currentTarget.duration : 0)}
         onTimeUpdate={event => setCurrentTime(event.currentTarget.currentTime)}
@@ -1130,7 +1338,7 @@ function App() {
           const track = activeTrack.current
           if (!track || event.currentTarget.paused) return
           setPlaybackStatus('正在播放')
-          setLibrary(previous => ({ ...previous, history: [track.key, ...previous.history.filter(key => key !== track.key)].slice(0, 30) }))
+          rememberPlayed(track.key)
         }}
         onWaiting={event => { if (activeTrack.current && !event.currentTarget.paused) setPlaybackStatus('正在缓冲') }}
         onPause={event => { if (activeTrack.current && event.currentTarget.paused && !event.currentTarget.ended) setPlaybackStatus('已暂停') }}
@@ -1138,74 +1346,50 @@ function App() {
         onEnded={event => {
           if (activeTrack.current?.key !== currentKey || !event.currentTarget.ended) return
           setPlaybackStatus('播放结束')
-          if (nextEntry) playEntry(nextEntry)
+          finishTrack(activeTrack.current.key)
         }} />
       <div className="music-dock-track">
         <button type="button" className="dock-art-button" onClick={revealPlayer} aria-label="打开正在播放" title="正在播放">
-          <RecordArt compact />
+          {currentBilibili?.coverUrl ? <img className="dock-cover" src={currentBilibili.coverUrl} alt="" referrerPolicy="no-referrer" /> : <RecordArt compact />}
         </button>
         <div className="current-track">
           <strong title={currentTitle}>{currentTitle ?? '未选择曲目'}</strong>
-          <small role="status">{current?.audioUrl ? playbackStatus + ' · ' + nowPlayingSource
-            : currentVideo ? nowPlayingSource : '播放一首歌开始聆听'}</small>
+          <small role="status">{currentTitle ? [dockStatus, nowPlayingSource].filter(Boolean).join(' · ')
+            : '播放一首歌开始聆听'}</small>
         </div>
       </div>
       <div className="music-dock-center">
         <div className="transport">
-          <button type="button" className="icon-button transport-extra" aria-label="打乱队列" title="打乱队列"
-            disabled={queue.length - (currentKey && queue.includes(currentKey) ? 1 : 0) < 2}
-            onClick={shuffleQueue}><PlayerIcon name="shuffle" size={18} /></button>
+          <button type="button" className="icon-button shuffle-toggle" aria-label="随机循环" title="随机循环"
+            aria-pressed={library.playbackMode === 'shuffle'}
+            onClick={() => changeMode(library.playbackMode === 'shuffle' ? 'order' : 'shuffle')}>
+            <PlayerIcon name="shuffle" size={18} /></button>
           <button type="button" className="icon-button" aria-label="上一首" title="上一首"
-            disabled={!previousEntry} onClick={() => previousEntry && playEntry(previousEntry)}><PlayerIcon name="previous" size={20} /></button>
-          {currentVideo ? <button type="button" className="secondary music-transport-reveal" onClick={revealPlayer}>
-            <PlayerIcon name="video" size={16} /> 播放控件
-          </button> : <button type="button" className="primary music-transport-play" aria-label={mainButtonPauses ? '暂停' : '播放'}
-            title={mainButtonPauses ? '暂停' : '播放'} disabled={!currentKey && !nextEntry} onClick={() => {
-              if (mainButtonPauses) audio.current?.pause()
-              else {
-                const key = currentKey ?? nextEntry
-                if (key) playEntry(key)
-              }
-            }}><PlayerIcon name={mainButtonPauses ? 'pause' : 'play'} size={23} /></button>}
+            disabled={!order.previous} onClick={() => stepTrack(-1)}><PlayerIcon name="previous" size={20} /></button>
+          {usingOfficial && !media ? <button type="button" className="secondary show-official" onClick={toggleDockPlayback}
+            disabled={!official.error && !jumpOnly}>
+            <PlayerIcon name="video" size={16} />{official.error ? '重连' : !jumpOnly ? '加载中' : expanded ? '收起视频' : '播放控件'}
+          </button> : <button type="button" className="primary music-transport-play" aria-label={dockPauses ? '暂停' : '播放'}
+            title={dockPauses ? '暂停' : '播放'} disabled={!currentKey && !order.next}
+            onClick={toggleDockPlayback}><PlayerIcon name={dockPauses ? 'pause' : 'play'} size={23} /></button>}
           <button type="button" className="icon-button" aria-label="下一首" title="下一首"
-            disabled={!nextEntry} onClick={() => nextEntry && playEntry(nextEntry)}><PlayerIcon name="next" size={20} /></button>
-          <button type="button" className="icon-button repeat-button transport-extra" aria-label={activeRepeat ?? '开启队列循环'}
-            title={activeRepeat ?? '开启队列循环'} aria-pressed={!!activeRepeat} onClick={toggleRepeat}>
-            <PlayerIcon name="repeat" size={18} />
-            {activeRepeat === '单曲循环' && <span aria-hidden="true">1</span>}
-          </button>
+            disabled={!order.next} onClick={() => stepTrack(1)}><PlayerIcon name="next" size={20} /></button>
+          <ModePicker mode={library.playbackMode} change={changeMode} />
         </div>
-        {currentVideo ? <p className="dock-video-label">B 站官方播放</p> : <div className="music-dock-seek">
-          <span>{formatTime(currentTime)}</span>
-          <label className="sr-only" htmlFor="playback-position">播放进度</label>
-          <input type="range" id="playback-position" min={0} max={duration || 1} step={0.01}
-            disabled={!current?.audioUrl || duration === 0} value={Math.min(currentTime, duration)}
-            onChange={event => {
-              if (audio.current) {
-                audio.current.currentTime = Number(event.target.value)
-                setCurrentTime(audio.current.currentTime)
-              }
-            }} />
-          <span>{formatTime(duration)}</span>
-        </div>}
+        {canSeek ? <PlaybackPosition key={currentKey + ':' + jumpOnly} position={dockPosition}
+          duration={dockDuration} mode={jumpOnly ? 'jump' : usingOfficial ? 'official' : 'audio'} onSeek={seekInDock} />
+          : usingOfficial && <p className="source-help">{official.error ? '未连接播放器' : jumpOnly ? '时长未知，请用视频进度条' : '正在加载进度…'}</p>}
       </div>
       <div className="dock-tools">
-        {!currentVideo && <div className="music-dock-volume">
-          <button type="button" className="icon-button" title={muted || volume === 0 ? '取消静音' : '静音'}
-            aria-label={muted || volume === 0 ? '取消静音' : '静音'} onClick={toggleMute} aria-pressed={muted || volume === 0}>
-            <PlayerIcon name={muted || volume === 0 ? 'mute' : 'volume'} size={19} />
+        {(!usingOfficial || media) && <div className="music-dock-volume">
+          <button type="button" className="icon-button" title={dockMuted ? '取消静音' : '静音'}
+            aria-label={dockMuted ? '取消静音' : '静音'} onClick={toggleDockMute} aria-pressed={dockMuted}>
+            <PlayerIcon name={dockMuted ? 'mute' : 'volume'} size={19} />
           </button>
           <label htmlFor="playback-volume" className="sr-only">音量</label>
-          <input type="range" id="playback-volume" min={0} max={1} step={0.01} value={muted ? 0 : volume}
-            onChange={event => {
-              const nextVolume = Number(event.target.value)
-              if (audio.current) {
-                audio.current.volume = nextVolume
-                audio.current.muted = false
-              }
-              setMuted(false)
-              setVolume(nextVolume)
-            }} />
+          <input type="range" id="playback-volume" min={0} max={1} step={0.01} value={dockMuted ? 0 : dockVolume}
+            style={rangeProgress(dockMuted ? 0 : dockVolume)}
+            onChange={event => changeDockVolume(Number(event.target.value))} />
         </div>}
         <button type="button" className="icon-button dock-lyrics" aria-label="打开歌词" title="歌词"
           aria-controls="playback-inspector" onClick={() => showInspector('lyrics')}><PlayerIcon name="lyrics" size={19} /></button>

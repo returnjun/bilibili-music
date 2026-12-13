@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react'
 
 const icons = {
+  waveform: <path d="M2 10v4M6 6v12M10 3v18M14 8v8M18 5v14M22 10v4" strokeWidth="2.2" />,
   library: <><path d="M4 5v14M9 5v14M14 5v14M17 6l4 12" /></>,
   playlist: <><path d="M3 5h14M3 10h14M3 15h8M17 13v7l4-2" /><path d="M17 13l4 2" /></>,
   history: <><path d="M3 11a9 9 0 1 1 2.8 6.5M3 5v6h6M12 7v5l3 2" /></>,

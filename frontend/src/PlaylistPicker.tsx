@@ -28,7 +28,10 @@ export function PlaylistPicker({ entryKey, title, playlists, selectedPlaylistId,
 
   useEffect(() => {
     const element = dialog.current
-    if (element && !element.open) element.showModal()
+    if (element && !element.open) {
+      element.showModal()
+      element.querySelector<HTMLInputElement>('input')?.focus()
+    }
   }, [])
 
   function submit(event: FormEvent<HTMLFormElement>) {

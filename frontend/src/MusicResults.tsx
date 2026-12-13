@@ -1,7 +1,8 @@
 import { useId } from 'react'
-import type { MouseEvent } from 'react'
+import type { DragEvent, MouseEvent } from 'react'
 import type { MusicEntry } from './library'
 import { PlayerIcon } from './PlayerIcon'
+import { TrackArtwork } from './TrackArtwork'
 import './music-results.css'
 
 export interface ResultRow {
@@ -25,9 +26,11 @@ function duration(seconds?: number | null) {
   return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, '0')}`
 }
 
-export function MusicResults({ groups, selected, play, openMenu }: {
+export function MusicResults({ groups, selected, playing, play, openMenu, onDrag }: {
   groups: ResultGroup[]
   selected: string | null
+  playing: string | null
+  onDrag: (event: DragEvent<HTMLElement>, entry: MusicEntry) => void
   play: (entry: MusicEntry) => void
   openMenu: (entry: MusicEntry, event: MouseEvent<HTMLElement>, playlistOnly?: boolean) => void
 }) {
@@ -40,7 +43,7 @@ export function MusicResults({ groups, selected, play, openMenu }: {
         <th scope="col">曲目</th>
         <th scope="col" className="music-result-meta">艺人 / 来源</th>
         <th scope="col" className="music-result-duration">时长</th>
-        <th scope="col" className="music-result-action-cell"><span className="sr-only">操作</span></th>
+        <th scope="col" className="music-result-action-cell" aria-label="操作" />
       </tr></thead>
       {groups.map(group => {
         const start = offset
@@ -52,14 +55,15 @@ export function MusicResults({ groups, selected, play, openMenu }: {
             const current = row.key === selected
             const source = row.audio ? '音频' : 'B 站视频'
             const descriptionId = descriptionPrefix + '-' + (start + index)
-            return <tr key={row.key} className="music-result-row" data-current={current || undefined}
+            return <tr key={row.key} className="music-result-row" draggable onDragStart={event => onDrag(event, row.entry)} data-current={current || undefined}
               onContextMenu={event => openMenu(row.entry, event)}>
-              <td className="music-result-index">{start + index + 1}</td>
+              <td className="music-result-index">{playing === row.key
+                ? <PlayerIcon name="waveform" size={16} /> : start + index + 1}</td>
               <th scope="row" className="music-result-track">
                 <button type="button" className="music-result-play" aria-label={'播放 ' + row.entry.title}
                   aria-describedby={descriptionId} aria-current={current ? 'true' : undefined} onClick={() => play(row.entry)}>
-                  <span className={'music-result-art' + (row.audio ? ' audio' : '')} aria-hidden="true">
-                    <span className="music-result-art-symbol"><PlayerIcon name={row.audio ? 'music' : 'video'} size={17} /></span>
+                  <span className="music-result-art" aria-hidden="true">
+                    <TrackArtwork id={row.key} cover={'bvid' in row.entry ? row.entry.coverUrl : undefined} />
                     <span className="music-result-art-play"><PlayerIcon name="play" size={17} /></span>
                   </span>
                   <span className="music-result-name">
@@ -68,7 +72,7 @@ export function MusicResults({ groups, selected, play, openMenu }: {
                     <small className="music-result-compact-meta">{[row.artist, row.detail ?? source].filter(Boolean).join(' · ')}</small>
                   </span>
                 </button>
-                <span className="sr-only" id={descriptionId}>{[row.artist, row.detail, source].filter(Boolean).join(' · ')}</span>
+                <span hidden id={descriptionId}>{[row.artist, row.detail, source].filter(Boolean).join(' · ')}</span>
               </th>
               <td className="music-result-meta">
                 <div>

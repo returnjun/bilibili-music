@@ -1,201 +1,238 @@
-import { useEffect, useEffectEvent, useId, useRef, useState } from 'react'
-import type { ClipboardEvent, DragEvent, MouseEvent, ReactNode } from 'react'
-import { bilibiliLinkInText, bilibiliVideoLink, readDroppedBilibili } from './bilibiliDrop'
+import { useEffect, useRef, useState } from 'react'
+import type { DragEvent, MouseEvent } from 'react'
+import { bilibiliLinkInText } from './bilibiliDrop'
 import type { BilibiliSelection } from './bilibiliDrop'
-import { videoKey } from './library'
-import type { BilibiliVideo, Playlist } from './library'
+import { searchBilibili, searchClip, videoKey } from './library'
+import type { BilibiliSearchPage, BilibiliSearchVideo, BilibiliVideo } from './library'
+import { PlayerIcon } from './PlayerIcon'
 import './bilibili-discovery.css'
 
-const searchOrigin = 'https://search.bilibili.com'
+const cacheTtl = 5 * 60 * 1000
+const pageCache = new Map<string, BilibiliSearchPage & { at: number }>()
 
-function openSearchWindow(event: MouseEvent<HTMLAnchorElement>, frame: HTMLIFrameElement | null) {
-  if (!frame || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return
-  const bounds = frame.getBoundingClientRect()
-  const top = Math.max(0, Math.ceil(bounds.top))
-  const width = Math.floor(bounds.width) - 24
-  const height = Math.min(Math.floor(bounds.height), window.innerHeight - top - 64)
-  if (width < 500 || height < 320) return
-
-  const left = Math.round(window.screenX + bounds.left)
-  const screenTop = window.screenY + Math.max(0, window.outerHeight - window.innerHeight) + top
-  const popup = window.open('', '_blank', `popup,width=${width},height=${height},left=${left},top=${screenTop}`)
-  if (!popup) return
-
-  event.preventDefault()
-  popup.opener = null
-  popup.location.replace(event.currentTarget.href)
+function rememberPage(query: string, result: BilibiliSearchPage) {
+  const now = Date.now()
+  for (const [key, page] of pageCache) {
+    if (now - page.at >= cacheTtl || key === query) pageCache.delete(key)
+  }
+  if (pageCache.size >= 12) pageCache.delete(pageCache.keys().next().value!)
+  pageCache.set(query, { ...result, at: now })
 }
 
-export function BilibiliSearch({ url, automatic, pending, playlists, destinationId, recent, notice, error,
-  manualImport, onDestination, onAdd, onPlay, onPlaylist }: {
-  url: string
+function formatDuration(seconds?: number | null) {
+  if (!seconds || !Number.isFinite(seconds) || seconds <= 0) return '—:—'
+  const whole = Math.floor(seconds)
+  return Math.floor(whole / 60) + ':' + String(whole % 60).padStart(2, '0')
+}
+
+function formatCount(count: number) {
+  if (!Number.isFinite(count) || count <= 0) return '0'
+  if (count >= 100_000_000) return (count / 100_000_000).toFixed(1).replace(/\.0$/, '') + ' 亿'
+  if (count >= 10_000) return (count / 10_000).toFixed(1).replace(/\.0$/, '') + ' 万'
+  return String(Math.floor(count))
+}
+
+function errorMessage(error: unknown) {
+  return error instanceof Error && error.message ? error.message : 'B 站搜索暂时不可用，请稍后重试。'
+}
+
+function uniqueVideos(videos: BilibiliSearchVideo[]) {
+  const seen = new Set<string>()
+  return videos.filter(video => {
+    const key = video.bvid + ':' + video.page
+    if (seen.has(key)) return false
+    seen.add(key)
+    return true
+  })
+}
+
+export function BilibiliSearch({ query, automatic, pending, error, currentKey, playingKey, onDrag, onAdd, onPlay, onMenu }: {
+  query: string
   automatic: boolean
   pending: number
-  playlists: Playlist[]
-  destinationId: string
-  recent: BilibiliVideo[]
-  notice: string
   error: string
-  manualImport: ReactNode
-  onDestination: (id: string) => void
-  onAdd: (selection: BilibiliSelection, choosePlaylist?: boolean) => void
+  currentKey: string | null
+  playingKey: string | null
+  onDrag: (event: DragEvent<HTMLElement>, clip: BilibiliVideo) => void
+  onAdd: (selection: BilibiliSelection) => void
   onPlay: (clip: BilibiliVideo) => void
-  onPlaylist: (clip: BilibiliVideo, event: MouseEvent<HTMLButtonElement>) => void
+  onMenu: (clip: BilibiliVideo, event: MouseEvent<HTMLElement>) => void
 }) {
-  const frame = useRef<HTMLIFrameElement>(null)
-  const manual = useRef<HTMLDetailsElement>(null)
-  const token = useRef('')
-  const destinationLabel = useId()
-  const [frameLoad, setFrameLoad] = useState(0)
-  const [frameSelection, setFrameSelection] = useState<'drop' | 'button'>()
+  const [videos, setVideos] = useState<BilibiliSearchVideo[]>([])
+  const [page, setPage] = useState(1)
+  const [total, setTotal] = useState(0)
+  const [hasMore, setHasMore] = useState(false)
+  const [loading, setLoading] = useState(true)
+  const [loadingMore, setLoadingMore] = useState(false)
+  const [failure, setFailure] = useState('')
   const [inputError, setInputError] = useState('')
-  const [dragging, setDragging] = useState(false)
   const [readingClipboard, setReadingClipboard] = useState(false)
-  const sendFromFrame = useEffectEvent((selection: BilibiliSelection, choosePlaylist: boolean) => accept(selection, choosePlaylist))
-
-  function accept(selection: BilibiliSelection, choosePlaylist = false) {
-    setInputError('')
-    onAdd(selection, choosePlaylist)
-  }
+  const [retry, setRetry] = useState(0)
+  const alive = useRef(true)
+  const viewUrl = 'https://search.bilibili.com/all?' + new URLSearchParams({ keyword: query })
 
   useEffect(() => {
-    if (!frameLoad) return
-    const session = crypto.randomUUID()
-    token.current = session
+    alive.current = true
+    return () => { alive.current = false }
+  }, [])
 
-    function connect() {
-      frame.current?.contentWindow?.postMessage({ type: 'music-player:connect', token: session }, searchOrigin)
+  useEffect(() => {
+    const controller = new AbortController()
+    const cached = pageCache.get(query)
+    if (cached && Date.now() - cached.at < cacheTtl) {
+      setVideos(cached.videos)
+      setPage(cached.page)
+      setTotal(cached.total)
+      setHasMore(cached.hasMore)
+      setLoading(false)
+      setFailure('')
+      return () => controller.abort()
     }
 
-    let attempts = 0
-    const retry = window.setInterval(() => {
-      if (++attempts >= 15) window.clearInterval(retry)
-      else connect()
-    }, 300)
+    setLoading(true)
+    setFailure('')
+    setVideos([])
+    setPage(1)
+    setTotal(0)
+    setHasMore(false)
+    searchBilibili(query, 1, controller.signal).then(result => {
+      if (controller.signal.aborted || !alive.current) return
+      setVideos(result.videos)
+      setPage(result.page)
+      setTotal(result.total)
+      setHasMore(result.hasMore)
+      rememberPage(query, result)
+    }).catch(reason => {
+      if (controller.signal.aborted || !alive.current) return
+      setFailure(errorMessage(reason))
+    }).finally(() => {
+      if (!controller.signal.aborted && alive.current) setLoading(false)
+    })
+    return () => controller.abort()
+  }, [query, retry])
 
-    function receive(event: MessageEvent) {
-      if (!event.isTrusted || event.origin !== searchOrigin || event.source !== frame.current?.contentWindow) return
-      const data = event.data
-      if (typeof data !== 'object' || data === null || data.token !== session || token.current !== session) return
-      if (data.type === 'music-player:ready') {
-        window.clearInterval(retry)
-        setFrameSelection(data.inFrameDrop === true ? 'drop' : data.directAdd === true ? 'button' : undefined)
-      } else if (data.type === 'music-player:select' && typeof data.url === 'string' && typeof data.title === 'string') {
-        const url = bilibiliVideoLink(data.url)
-        if (url) sendFromFrame({ url: url.href, title: data.title }, data.choosePlaylist !== false)
-      }
+  async function loadMore() {
+    if (loadingMore || !hasMore) return
+    setLoadingMore(true)
+    setFailure('')
+    try {
+      const result = await searchBilibili(query, page + 1)
+      if (!alive.current) return
+      const merged = uniqueVideos([...videos, ...result.videos])
+      rememberPage(query, { ...result, videos: merged })
+      setVideos(merged)
+      setPage(result.page)
+      setTotal(result.total)
+      setHasMore(result.hasMore)
+    } catch (reason) {
+      if (alive.current) setFailure(errorMessage(reason))
+    } finally {
+      if (alive.current) setLoadingMore(false)
     }
-
-    window.addEventListener('message', receive)
-    connect()
-    return () => {
-      window.clearInterval(retry)
-      window.removeEventListener('message', receive)
-      token.current = ''
-    }
-  }, [frameLoad])
-
-  function acceptDrag(event: DragEvent<HTMLElement>) {
-    // The browser may withhold link formats until drop. Only validate the released content.
-    event.preventDefault()
-    const transfer = event.dataTransfer
-    if (transfer.effectAllowed === 'link' || transfer.effectAllowed === 'linkMove') transfer.dropEffect = 'link'
-    else if (transfer.effectAllowed === 'move') transfer.dropEffect = 'move'
-    else if (transfer.effectAllowed !== 'none') transfer.dropEffect = 'copy'
-    setDragging(true)
   }
 
-  function drop(event: DragEvent<HTMLElement>) {
-    event.preventDefault()
-    setDragging(false)
-    const selection = readDroppedBilibili(event.dataTransfer)
-    if (selection) accept(selection)
-    else setInputError('这次拖放没有带上 B 站视频链接。可从独立窗口拖视频标题，或用视频的分享链接添加。')
-  }
-
-  function addText(text: string) {
-    const url = bilibiliLinkInText(text)
-    if (url) accept({ url: url.href })
-    else setInputError('没有读到完整的 B 站视频链接或 BV 号。')
-  }
-
-  function paste(event: ClipboardEvent<HTMLElement>) {
-    event.preventDefault()
-    addText(event.clipboardData.getData('text/plain'))
-  }
-
-  async function addFromClipboard() {
+  function addFromClipboard() {
     setInputError('')
     setReadingClipboard(true)
-    try {
-      addText(await navigator.clipboard.readText())
-    } catch {
-      setInputError('浏览器未允许读取剪贴板，可以用下方的链接导入。')
-      if (manual.current) manual.current.open = true
-    } finally {
+    if (!navigator.clipboard?.readText) {
+      setInputError('浏览器不支持读取剪贴板，可以在搜索栏粘贴链接。')
       setReadingClipboard(false)
+      return
     }
+    navigator.clipboard.readText().then(text => {
+      const url = bilibiliLinkInText(text)
+      if (url) onAdd({ url: url.href })
+      else setInputError('剪贴板里没有找到 B 站视频链接。')
+    }).catch(() => {
+      setInputError('浏览器未允许读取剪贴板，请复制链接后到「B 站曲目」页粘贴。')
+    }).finally(() => setReadingClipboard(false))
   }
 
-  return <section className="native-search" aria-labelledby="native-search-heading">
-    <div className="results-heading native-search-heading">
+  const status = inputError || error || (videos.length ? failure : '')
+
+  return <section className="bili-search" aria-labelledby="bili-search-heading">
+    <header className="bili-search-head">
       <div>
-        <h2 id="native-search-heading">B 站原始搜索结果</h2>
-        {automatic && <p className="native-import-notice">曲库暂无匹配项，已显示 B 站结果。</p>}
+        <h2 id="bili-search-heading">B 站搜索结果</h2>
+        <p>{automatic ? '曲库暂无匹配项，已显示 B 站结果。'
+          : total > 0 ? '约 ' + formatCount(total) + ' 个相关视频' : '在 B 站查找「' + query + '」'}</p>
       </div>
+      <div className="bili-search-tools">
+        <button type="button" className="secondary" disabled={readingClipboard}
+          onClick={addFromClipboard}><PlayerIcon name="import" size={16} /> {readingClipboard ? '读取中…' : '从剪贴板添加'}</button>
+        <a className="bili-open-search" href={viewUrl} target="_blank" rel="noopener noreferrer">
+          打开 B 站搜索 <PlayerIcon name="external" size={14} />
+        </a>
+      </div>
+    </header>
+
+    <div className="bili-search-status">
+      <p className="bili-drag-hint"><PlayerIcon name="plus" size={14} /> 右键选歌单，也可把封面或标题拖到左侧歌单。</p>
+      {pending > 0 && <p role="status" className="bili-notice">正在添加 {pending} 首…</p>}
+      {status && <p role="alert" className="bili-notice error">{status}</p>}
     </div>
-    <div className="native-discovery-layout">
-      <aside className="native-import" aria-label="添加 B 站曲目" onDragEnter={acceptDrag} onDragOver={acceptDrag}
-        onDragLeave={event => {
-          if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget)) setDragging(false)
-        }} onDrop={drop}>
-        <h3 className="native-tray-heading">添加曲目</h3>
-        <div className="native-destination">
-          <label htmlFor={destinationLabel}>添加到</label>
-          <select id={destinationLabel} value={destinationId} onChange={event => onDestination(event.target.value)}>
-            <option value="">曲库</option>
-            {playlists.map(playlist => <option key={playlist.id} value={playlist.id}>{playlist.name}</option>)}
-          </select>
-        </div>
-        {frameSelection === 'drop' && <p className="native-import-notice">把封面或标题拖到 B 站结果区里的「拖到这里添加」，也可点结果下方的「加入曲目」。</p>}
-        {frameSelection === 'button' && <p className="native-import-notice">点 B 站结果下方的「加入曲目」，直接加到上面选定的位置。</p>}
-        <a className="native-search-window" href={url} target="_blank" rel="noopener noreferrer"
-          onClick={event => openSearchWindow(event, frame.current)}>打开 B 站选歌窗口 ↗</a>
-        <div className={'native-drop' + (dragging ? ' over' : '')} role="region" aria-label="拖入封面或标题"
-          tabIndex={0} onPaste={paste}>
-          <p>{dragging ? '松开即可添加' : '从独立的 B 站窗口拖封面或标题到这里'}</p>
-        </div>
-        <div className="native-import-buttons">
-          <button type="button" className="secondary" disabled={readingClipboard}
-            onClick={() => { void addFromClipboard() }}>从剪贴板添加</button>
-        </div>
-        {(inputError || error) && <p role="alert" className="native-import-notice error">{inputError || error}</p>}
-        {pending > 0 ? <p role="status" className="native-import-notice">正在添加 {pending} 首…</p>
-          : notice && <p role="status" className="native-import-notice">{notice}</p>}
-        <details ref={manual} className="native-manual">
-          <summary>手动输入链接</summary>
-          {manualImport}
-        </details>
-        {!!recent.length && <section className="native-import-recent" aria-label="最近添加">
-          <h4>最近添加</h4>
-          <ul>{recent.map(clip => <li className="native-import-item" key={videoKey(clip)}>
-            <strong title={clip.title}>{clip.title}</strong>
-            <div>
-              <button className="secondary" type="button" aria-label={'播放 ' + clip.title} onClick={() => onPlay(clip)}>播放</button>
-              <button className="secondary" type="button" aria-label={'将「' + clip.title + '」加入歌单'}
-                aria-haspopup="menu" onClick={event => onPlaylist(clip, event)}>加入歌单</button>
+
+    {loading ? <>
+      <div className="bili-grid bili-grid-loading" aria-hidden="true">
+        {Array.from({ length: 6 }, (_, index) => <article className="bili-card skeleton" key={index}>
+          <div className="bili-cover" />
+          <div className="bili-card-body"><span /><span /><span /></div>
+        </article>)}
+      </div>
+      <p className="sr-only" role="status">正在加载 B 站搜索结果…</p>
+    </> : failure && videos.length === 0 ? <div className="bili-failure" role="alert">
+      <p>{failure}</p>
+      <div>
+        <button type="button" className="primary" onClick={() => setRetry(value => value + 1)}>重试</button>
+        <a className="secondary" href={viewUrl} target="_blank" rel="noopener noreferrer">在 B 站网页打开</a>
+      </div>
+      <p>也可以从独立的 B 站窗口把视频链接拖到左侧歌单。</p>
+    </div> : videos.length === 0 ? <div className="bili-empty">
+      <span className="empty-mark"><PlayerIcon name="search" size={25} /></span>
+      <h2>没有找到相关视频</h2>
+      <p>换一个歌名、歌手或关键词再试。</p>
+    </div> : <div className="bili-grid" role="list">
+      {videos.map(video => {
+        const clip = searchClip(video)
+        const key = videoKey(clip)
+        const current = currentKey === key
+        const playing = current && playingKey === key
+        return <article className="bili-card" role="listitem" key={video.bvid + ':' + video.page}
+          data-current={current || undefined} draggable
+          title="右键选择歌单，或拖到左侧歌单"
+          onContextMenu={event => onMenu(clip, event)} onDragStart={event => onDrag(event, clip)}>
+          <div className="bili-cover">
+            <span className="bili-cover-fallback"><PlayerIcon name="video" size={28} /></span>
+            {clip.coverUrl && <img src={clip.coverUrl} alt="" loading="lazy" draggable={false}
+              referrerPolicy="no-referrer" onError={event => { event.currentTarget.hidden = true }} />}
+            <span className="bili-duration">{formatDuration(video.durationSeconds)}</span>
+            <button type="button" className="bili-cover-play" aria-label={(playing ? '暂停 ' : '播放 ') + video.title}
+              onClick={() => onPlay(clip)}>
+              <PlayerIcon name={playing ? 'pause' : 'play'} size={26} />
+            </button>
+            {current && <span className="bili-playing">{playing ? '播放中' : '当前曲目'}</span>}
+          </div>
+          <div className="bili-card-body">
+            <button type="button" className="bili-card-title" title={video.title} onClick={() => onPlay(clip)}>
+              {video.title}
+            </button>
+            <div className="bili-card-meta">
+              <span title={video.author}>{video.author}</span>
+              <span>{formatCount(video.playCount)} 播放</span>
+              <button type="button" className="icon-button bili-more" aria-haspopup="menu"
+                aria-label={'更多操作 · ' + video.title} title="更多操作"
+                onClick={event => onMenu(clip, event)}><PlayerIcon name="more" size={18} /></button>
             </div>
-          </li>)}</ul>
-        </section>}
-      </aside>
-      <iframe ref={frame} className="native-search-frame" title="B 站原始搜索结果" src={url}
-        onLoad={() => {
-          token.current = ''
-          setFrameSelection(undefined)
-          setFrameLoad(count => count + 1)
-        }}
-        referrerPolicy="no-referrer"
-        sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox" />
-    </div>
+          </div>
+        </article>
+      })}
+    </div>}
+
+    {videos.length > 0 && <footer className="bili-search-foot">
+      <span>{videos.length < total ? '已显示 ' + videos.length + ' / ' + formatCount(total) : '已显示全部结果'}</span>
+      {hasMore && <button type="button" className="secondary" disabled={loadingMore} onClick={() => { void loadMore() }}>
+        {loadingMore ? '正在加载…' : '加载更多'}
+      </button>}
+    </footer>}
   </section>
 }

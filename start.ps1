@@ -1,5 +1,6 @@
 param(
-    [string]$Port = $(if ($env:MUSIC_PLAYER_PORT) { $env:MUSIC_PLAYER_PORT } else { '18765' })
+    [string]$Port = $(if ($env:MUSIC_PLAYER_PORT) { $env:MUSIC_PLAYER_PORT } else { '18765' }),
+    [switch]$WebOnly
 )
 
 $ErrorActionPreference = 'Stop'
@@ -13,9 +14,26 @@ function Invoke-StartupStep {
     }
 }
 
+function Test-PlayerService {
+    param([int]$PortNumber)
+    try {
+        $page = Invoke-WebRequest -Uri "http://127.0.0.1:$PortNumber/" -UseBasicParsing -MaximumRedirection 0 -TimeoutSec 2
+        return $page.StatusCode -eq 200 -and $page.Content.Contains('name="music-player" content="official-embed"')
+    } catch {
+        return $false
+    }
+}
+
+function Open-PlayerWindow {
+    param([int]$PortNumber)
+    Write-Host 'Opening the dedicated Edge player. The first launch uses a new, separate library.'
+    Invoke-StartupStep 'node.exe' @('frontend/desktop/player-window.mjs', "$PortNumber") 'Cannot open the player. Check that Edge is installed and the player window is not already open'
+}
+
 Push-Location -LiteralPath $PSScriptRoot
 $buildLock = $null
 $runtimeJar = $null
+$service = $null
 try {
     $portNumber = 0
     if (-not [int]::TryParse($Port, [ref]$portNumber) -or $portNumber -lt 1 -or $portNumber -gt 65535) {
@@ -27,6 +45,10 @@ try {
     try {
         $listener.Start()
     } catch {
+        if (-not $WebOnly -and (Test-PlayerService $portNumber)) {
+            Open-PlayerWindow $portNumber
+            return
+        }
         throw "Cannot bind 127.0.0.1:$portNumber. Close the previous player or choose a free port with .\start.cmd -Port 18766."
     } finally {
         $listener.Stop()
@@ -90,6 +112,7 @@ try {
     $manifest = Get-Item -LiteralPath 'frontend\package.json'
     if (-not $installedLock -or $installedLock.LastWriteTimeUtc -lt $projectLock.LastWriteTimeUtc -or
         $installedLock.LastWriteTimeUtc -lt $manifest.LastWriteTimeUtc -or
+        -not (Test-Path -LiteralPath 'frontend\node_modules\playwright-core\package.json' -PathType Leaf) -or
         -not (Test-Path -LiteralPath 'frontend\node_modules\.bin\vite.cmd' -PathType Leaf) -or
         -not (Test-Path -LiteralPath 'frontend\node_modules\.bin\tsc.cmd' -PathType Leaf)) {
         Write-Host 'Installing frontend dependencies...'
@@ -115,11 +138,29 @@ try {
     $buildLock = $null
 
     Write-Host "Starting Music Player on http://127.0.0.1:$portNumber/ (Ctrl+C to stop)"
-    Invoke-StartupStep $java @('-jar', $runtimeJar, "--server.port=$portNumber") 'Music Player stopped with an error'
+    if ($WebOnly) {
+        Invoke-StartupStep $java @('-jar', $runtimeJar, "--server.port=$portNumber") 'Music Player stopped with an error'
+    } else {
+        $service = Start-Process -FilePath $java -ArgumentList @('-jar', ('"' + $runtimeJar + '"'), "--server.port=$portNumber") `
+            -WindowStyle Hidden -PassThru -RedirectStandardOutput (Join-Path $appTarget "player-$portNumber.log") `
+            -RedirectStandardError (Join-Path $appTarget "player-$portNumber.err")
+        $deadline = [DateTime]::UtcNow.AddSeconds(45)
+        while (-not (Test-PlayerService $portNumber)) {
+            if ($service.HasExited -or [DateTime]::UtcNow -gt $deadline) {
+                throw "Music Player failed to start. See $appTarget\player-$portNumber.log"
+            }
+            Start-Sleep -Milliseconds 300
+        }
+        Open-PlayerWindow $portNumber
+    }
 } catch {
     [Console]::Error.WriteLine($_.Exception.Message)
     exit 1
 } finally {
+    if ($service -and -not $service.HasExited) {
+        $service.Kill()
+        $service.WaitForExit()
+    }
     if ($buildLock) { $buildLock.Dispose() }
     if ($runtimeJar) {
         try {

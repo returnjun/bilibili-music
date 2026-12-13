@@ -35,15 +35,22 @@ export function QuickTrackMenu({ x, y, title, entryKey, playlists, trigger, onCh
   }, [x, y, title, entryKey, trigger])
 
   useEffect(() => {
+    // A scroll event can arrive after contextmenu even when the list was
+    // already at its new position on right-click. Only dismiss on movement.
+    const offsets = new Map<Element, [number, number]>()
+    for (let node = trigger?.parentElement; node; node = node.parentElement) {
+      offsets.set(node, [node.scrollLeft, node.scrollTop])
+    }
     function outside(event: PointerEvent) {
       if (event.target instanceof Node && !ref.current?.contains(event.target)) closeRef.current()
     }
     function dismiss() { closeRef.current() }
     function scroll(event: Event) {
       const target = event.target
-      if (target instanceof Node && ref.current?.contains(target)) return
-      if (target === document || target === window || !trigger?.isConnected
-        || (target instanceof Element && target.contains(trigger))) dismiss()
+      if (target === document || target === window || !trigger?.isConnected) return dismiss()
+      if (!(target instanceof Element)) return
+      const start = offsets.get(target)
+      if (start && (target.scrollLeft !== start[0] || target.scrollTop !== start[1])) dismiss()
     }
     document.addEventListener('pointerdown', outside)
     window.addEventListener('resize', dismiss)
@@ -76,19 +83,19 @@ export function QuickTrackMenu({ x, y, title, entryKey, playlists, trigger, onCh
   }
 
   return <div ref={ref} className="music-quick-menu" role="menu" aria-label={'曲目操作 · ' + title} onKeyDown={navigate}>
+    <div className="music-quick-items" role="group" aria-label="加入歌单">
+      <p aria-hidden="true">加入歌单</p>
+      {playlists.map(item => <button role="menuitem" type="button" key={item.id}
+        onClick={() => onChoose(item.id)} disabled={item.tracks.includes(entryKey)}>
+        <span>{item.name}</span>{item.tracks.includes(entryKey) && <small>已加入</small>}
+      </button>)}
+      <button role="menuitem" type="button" onClick={onCreate}>＋ 新建歌单并加入</button>
+    </div>
     {(onPlay || onNext || onQueue || onAudio) && <div className="music-quick-items" role="group" aria-label="播放操作">
       {onPlay && <button role="menuitem" type="button" onClick={onPlay}>播放</button>}
       {onNext && <button role="menuitem" type="button" onClick={onNext}>插播下一首</button>}
       {onQueue && <button role="menuitem" type="button" onClick={onQueue}>加入队列</button>}
       {onAudio && <button role="menuitem" type="button" onClick={onAudio}>本地音源</button>}
     </div>}
-    <div className="music-quick-items" role="group" aria-label="加入歌单">
-      {playlists.length > 0 && <p aria-hidden="true">加入歌单</p>}
-      {playlists.map(item => <button role="menuitem" type="button" key={item.id}
-        onClick={() => onChoose(item.id)} disabled={item.tracks.includes(entryKey)}>
-        <span>{item.name}</span>{item.tracks.includes(entryKey) && <small>已加入</small>}
-      </button>)}
-      <button role="menuitem" type="button" onClick={onCreate}>＋ 新建歌单</button>
-    </div>
   </div>
 }
