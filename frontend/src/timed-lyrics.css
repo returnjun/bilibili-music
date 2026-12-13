@@ -8,6 +8,11 @@
 .sheet-adjust output { color: var(--accent); font-weight: 650; font-size: 13px; font-variant-numeric: tabular-nums; }
 .sheet button.secondary, .sheet .text-button, .sheet .danger-link { min-height: 28px; font-size: 12px; padding: 5px 8px; }
 .sheet-note { color: var(--muted); font-size: 12px; line-height: 1.65; }
+.lyric-preference, .lyric-preference label { display: flex; align-items: center; gap: 6px; }
+.lyric-preference { justify-content: space-between; font-size: 12px; color: var(--muted); }
+.lyric-preference > span, .lyric-match b { color: var(--accent); font-weight: 650; }
+.lyric-preference label { cursor: pointer; }
+.lyric-preference input { margin: 0; accent-color: var(--accent); cursor: pointer; }
 .sheet .lyrics {
   position: relative;
   overflow: auto;
@@ -33,6 +38,13 @@
 .online-lyrics fieldset { display: grid; grid-template-columns: minmax(0,1fr) auto minmax(0,1fr); margin: 0; padding: 0; border: 0; min-width: 0; }
 .online-lyrics input { min-width: 0; width: 100%; padding: 8px; background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 7px; }
 .online-lyrics button.primary { min-height: 38px; }
-.online-lyrics .text-button { font-size: 18px; }
-.lyric-match { overflow-wrap: anywhere; background: var(--panel); padding: 12px; border-radius: 8px; }
+.online-lyrics fieldset .text-button { font-size: 18px; }
+.lyric-progress { grid-template-columns: 1fr auto; align-items: center; }
+.lyric-match {
+  gap: 5px; overflow-wrap: anywhere; text-align: left; line-height: 1.5;
+  background: var(--panel); padding: 10px 12px; border-radius: 10px;
+  border: 1px solid var(--line); color: var(--text);
+}
+.lyric-match span { font-size: 12px; color: var(--muted); }
+.lyric-match:hover:enabled, .lyric-match:focus-visible { border-color: var(--accent); background: var(--selected); }
 @media (max-height: 545px) { .sheet { gap: 6px; } .sheet h3 { font-size: 14px; } }

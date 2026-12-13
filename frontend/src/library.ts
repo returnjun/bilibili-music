@@ -151,6 +151,25 @@ export function videoKey(video: BilibiliVideo) {
   return 'video:' + video.bvid + ':P' + video.page
 }
 
+export function lyricStorageKey(key: string) {
+  return 'music-lyrics-v1:' + key
+}
+
+export function removeImportedTrack(library: Library, key: string): Library {
+  const videos = library.videos.filter(video => videoKey(video) !== key)
+  if (videos.length === library.videos.length && !key.startsWith('local:')) return library
+
+  const withoutTrack = (keys: string[]) => keys.filter(item => item !== key)
+  return {
+    ...library,
+    videos,
+    queue: withoutTrack(library.queue),
+    history: withoutTrack(library.history),
+    playlists: library.playlists.map(list => list.tracks.includes(key)
+      ? { ...list, tracks: withoutTrack(list.tracks) } : list),
+  }
+}
+
 function persistentKeys(value: unknown) {
   if (!Array.isArray(value)) return []
   return [...new Set(value.filter((key): key is string => typeof key === 'string'

@@ -8,7 +8,8 @@ import { ModePicker } from './ModePicker'
 import { usePlaybackOrder } from './playbackOrder'
 import type { PlaybackMode } from './playbackOrder'
 import { PlaybackPosition, rangeProgress } from './PlaybackPosition'
-import { importPlaylists, nameSelectedVideo, parseLrc, playlistArchive, readLibrary, resolveVideo, saveLibrary, searchSongs, trackFor, videoKey } from './library'
+import { importPlaylists, lyricStorageKey, nameSelectedVideo, parseLrc, playlistArchive, readLibrary, removeImportedTrack,
+  resolveVideo, saveLibrary, searchSongs, trackFor, videoKey } from './library'
 import type { BilibiliVideo, Playlist, Song, Track } from './library'
 import { BilibiliSearch } from './BilibiliSearch'
 import { bilibiliLinkInText, hasEntryDrag, readEntryDrag, writeEntryDrag } from './bilibiliDrop'
@@ -18,9 +19,11 @@ import type { PlaylistDestination } from './PlaylistPicker'
 import { MusicResults } from './MusicResults'
 import type { ResultGroup, ResultRow } from './MusicResults'
 import { QuickTrackMenu } from './QuickTrackMenu'
+import { DeleteImportDialog } from './DeleteImportDialog'
 import { PlayerIcon } from './PlayerIcon'
 import { TrackArtwork } from './TrackArtwork'
 import { TimedLyrics } from './TimedLyrics'
+import { lyricsHint } from './lyricsProvider'
 import { listLocalAudio, removeLocalAudio, saveLocalAudio } from './localAudio'
 import type { StoredLocalAudio } from './localAudio'
 import './style.css'
@@ -173,6 +176,7 @@ function App() {
   const [playlistEntry, setPlaylistEntry] = useState<PlaylistEntry | null>(null)
   const [createWithTrack, setCreateWithTrack] = useState(false)
   const [trackMenu, setTrackMenu] = useState<{ entry: PlaylistEntry; x: number; y: number; trigger: HTMLElement | null; playlistOnly: boolean } | null>(null)
+  const [deletion, setDeletion] = useState<{ key: string; trigger: HTMLElement | null } | null>(null)
   const [playlistFeedback, setPlaylistFeedback] = useState('')
   const [scope, setScope] = useState<SearchScope>('auto')
   const [query, setQuery] = useState('')
@@ -767,6 +771,49 @@ function App() {
     }
   }
 
+  function releaseDeviceAudio(key: string) {
+    setDevice(previous => {
+      const next = new Map(previous)
+      next.delete(key)
+      return next
+    })
+    const url = objectUrls.current.get(key)
+    if (url) URL.revokeObjectURL(url)
+    objectUrls.current.delete(key)
+  }
+
+  async function deleteImport(key: string, title: string) {
+    if (writingAudio.current) throw new Error('正在保存音频，请稍后再试。')
+    const before = libraryRef.current
+    const next = removeImportedTrack(before, key)
+    if (next === before || (!videos.has(key) && !device.has(key))) throw new Error('曲目已不存在。')
+
+    // Persist references before discarding a file. A failed IndexedDB transaction
+    // leaves the file intact, so restore the library and its lyric binding too.
+    const lyrics = lyricStorageKey(key)
+    let binding: string | null = null
+    writingAudio.current = true
+    try {
+      binding = localStorage.getItem(lyrics)
+      if (!saveLibrary(next)) throw new Error()
+      if (binding !== null) localStorage.removeItem(lyrics)
+      if (device.has(key)) await removeLocalAudio(key)
+    } catch {
+      setStorageAvailable(saveLibrary(libraryRef.current))
+      if (binding !== null) localStorage.setItem(lyrics, binding)
+      throw new Error('无法删除曲目，请检查浏览器的存储权限后重试。')
+    } finally {
+      writingAudio.current = false
+    }
+
+    if (currentKeyRef.current === key) clearPlayer()
+    if (device.has(key)) releaseDeviceAudio(key)
+    setLibrary(previous => previous === before ? next : removeImportedTrack(previous, key))
+    if (scope === 'auto' && search.query) setScope('catalog')
+    setDeletion(null)
+    setPlaylistFeedback('已从曲库删除「' + title + '」')
+  }
+
   async function detachAudio(clip: BilibiliVideo) {
     if (writingAudio.current) return
     const key = videoKey(clip)
@@ -776,14 +823,7 @@ function App() {
     try {
       await removeLocalAudio(key)
       if (currentKeyRef.current === key) clearPlayer()
-      setDevice(previous => {
-        const next = new Map(previous)
-        next.delete(key)
-        return next
-      })
-      const url = objectUrls.current.get(key)
-      if (url) URL.revokeObjectURL(url)
-      objectUrls.current.delete(key)
+      releaseDeviceAudio(key)
       setPlaylistFeedback('已解除「' + clip.title + '」的本地音源')
       attachmentDialog.current?.close()
     } catch {
@@ -961,6 +1001,9 @@ function App() {
   const dockPauses = playing || (!usingOfficial && playbackStatus === '正在加载')
   const dockPosition = usingOfficial ? media?.position ?? official.position : currentTime
   const dockDuration = usingOfficial ? media?.duration ?? currentBilibili?.durationSeconds ?? 0 : duration
+  const lyricsSource = usingOfficial && currentBilibili ? videoKey(currentBilibili) : undefined
+  const lyricHint = useMemo(() => currentBilibili ? lyricsHint(currentBilibili, catalogRecords) : undefined,
+    [currentBilibili, catalogRecords])
   const canSeek = dockDuration > 0 && (usingOfficial ? jumpOnly || media?.seekable : !!current?.audioUrl)
   const dockVolume = media?.volume ?? volume
   const dockMuted = (media?.muted ?? muted) || dockVolume === 0
@@ -982,6 +1025,8 @@ function App() {
   }, [noLocalMatch])
 
   const menuVideo = trackMenu && !('key' in trackMenu.entry) ? trackMenu.entry : null
+  const menuKey = trackMenu && !trackMenu.playlistOnly ? entryKey(trackMenu.entry) : null
+  const deleting = deletion && (videos.get(deletion.key) ?? device.get(deletion.key))
 
   useEffect(() => {
     const page = panels.find(item => item.id === panel)?.label
@@ -1290,8 +1335,9 @@ function App() {
           }))}</ul> : <p className="empty-list">播放曲目，或通过曲目菜单添加到队列。</p>}
           <div className="queue-options">播放模式 <ModePicker mode={library.playbackMode} change={changeMode} /></div>
         </section>
-        {inspector === 'lyrics' && <TimedLyrics key={currentKey + ':' + usingOfficial}
-          source={usingOfficial && currentBilibili ? videoKey(currentBilibili) : undefined}
+        {(usingOfficial || inspector === 'lyrics') && <TimedLyrics key={currentKey + ':' + usingOfficial}
+          visible={inspector === 'lyrics'} ready={!!media || jumpOnly}
+          source={lyricsSource} hint={lyricHint}
           title={currentTitle} localLines={current?.lyrics} position={usingOfficial ? media?.position : currentTime}
           duration={dockDuration} canSeek={!!canSeek} videoOnly={jumpOnly} seek={seekInDock} />}
       </div>
@@ -1378,7 +1424,22 @@ function App() {
       })}
       onNext={trackMenu.playlistOnly || entryKey(trackMenu.entry) === currentKey ? undefined : () => chooseTrackAction(playNext)}
       onAudio={trackMenu.playlistOnly || !menuVideo ? undefined : () => chooseTrackAction(() => openAudioAttachment(menuVideo))}
+      onDelete={menuKey && (videos.has(menuKey) || device.has(menuKey)) ? () => {
+        setPlaylistFeedback('')
+        setTrackMenu(null)
+        setDeletion({ key: menuKey, trigger: trackMenu.trigger })
+      } : undefined}
       close={() => setTrackMenu(null)} />}
+    {deletion && deleting && <DeleteImportDialog entry={deleting} entryKey={deletion.key}
+      playlistCount={library.playlists.filter(item => item.tracks.includes(deletion.key)).length}
+      current={deletion.key === currentKey} hasAudio={device.has(deletion.key)}
+      builtIn={Array.from(catalogRecords.values()).some(record => record.videos.some(clip => videoKey(clip) === deletion.key))}
+      ready={deviceReady && !fileBusy && !videoBusy}
+      onDelete={() => deleteImport(deletion.key, deleting.title)}
+      onCancel={() => {
+        setDeletion(null)
+        deletion.trigger?.focus({ preventScroll: true })
+      }} />}
     {playlistEntry && <PlaylistPicker entryKey={entryKey(playlistEntry)} createNew={createWithTrack}
       title={playlistEntry.title} playlists={library.playlists} selectedPlaylistId={playlist?.id ?? null}
       onAdd={choice => addEntryToPlaylist(playlistEntry, choice)} onClose={() => setPlaylistEntry(null)} />}
