@@ -6,13 +6,6 @@
         <sourceOutputDir name="target/generated-sources/annotations" />
         <sourceTestOutputDir name="target/generated-test-sources/test-annotations" />
         <outputRelativeToContentRoot value="true" />
-        <module name="music-player-types" />
-        <module name="music-player-api" />
-        <module name="music-player-infrastructure" />
-        <module name="music-player-case" />
-        <module name="music-player-trigger" />
-        <module name="music-player-domain" />
-        <module name="music-player-app" />
       </profile>
     </annotationProcessing>
   </component>
