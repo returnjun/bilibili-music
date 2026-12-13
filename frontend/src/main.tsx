@@ -2,7 +2,10 @@ import { StrictMode, useEffect, useLayoutEffect, useMemo, useRef, useState } fro
 import type { DragEvent, FormEvent, MouseEvent } from 'react'
 import { createRoot } from 'react-dom/client'
 import { useOfficialPlayer } from './useOfficialPlayer'
-import { playbackModes, usePlaybackOrder } from './playbackOrder'
+import { Appearance } from './Appearance'
+import { LibraryFeature } from './LibraryFeature'
+import { ModePicker } from './ModePicker'
+import { usePlaybackOrder } from './playbackOrder'
 import type { PlaybackMode } from './playbackOrder'
 import { PlaybackPosition, rangeProgress } from './PlaybackPosition'
 import { importPlaylists, nameSelectedVideo, parseLrc, playlistArchive, readLibrary, resolveVideo, saveLibrary, searchSongs, trackFor, videoKey } from './library'
@@ -17,6 +20,7 @@ import type { ResultGroup, ResultRow } from './MusicResults'
 import { QuickTrackMenu } from './QuickTrackMenu'
 import { PlayerIcon } from './PlayerIcon'
 import { TrackArtwork } from './TrackArtwork'
+import { TimedLyrics } from './TimedLyrics'
 import { listLocalAudio, removeLocalAudio, saveLocalAudio } from './localAudio'
 import type { StoredLocalAudio } from './localAudio'
 import './style.css'
@@ -91,17 +95,6 @@ function RecordArt({ compact = false }: { compact?: boolean }) {
   </span>
 }
 
-function ModePicker({ mode, change }: { mode: PlaybackMode; change: (mode: PlaybackMode) => void }) {
-  return <label className="playback-mode" data-mode={mode} title={'播放模式 · ' + playbackModes[mode]}>
-    <PlayerIcon name={mode === 'shuffle' ? 'shuffle' : mode === 'order' ? 'queue' : 'repeat'} size={16} />
-    <span aria-hidden="true">{playbackModes[mode]}</span>
-    <PlayerIcon name="down" size={13} />
-    <select aria-label="播放模式" value={mode} onChange={event => change(event.target.value as PlaybackMode)}>
-      {Object.entries(playbackModes).map(([key, name]) => <option key={key} value={key}>{name}</option>)}
-    </select>
-  </label>
-}
-
 function resultGroups(songs: Song[], savedVideos: Map<string, BilibiliVideo>, device: Map<string, Track>, query: string): ResultGroup[] {
   const keys = new Set<string>()
   function vid(clip: BilibiliVideo): ResultRow[] {
@@ -143,35 +136,6 @@ function resultGroups(songs: Song[], savedVideos: Map<string, BilibiliVideo>, de
   if (imports.length) groups.push({ key: 'imported', title: '已导入的 B 站曲目', rows: imports })
   if (local.length) groups.push({ key: 'device', title: '本地文件', rows: local })
   return groups
-}
-
-function Lyrics({ track, currentTime }: { track?: Track, currentTime: number }) {
-  const lines = track?.lyrics ?? []
-  const active = lines.reduce((last, line, index) => line.atSeconds <= currentTime ? index : last, -1)
-  const list = useRef<HTMLOListElement>(null)
-
-  useEffect(() => {
-    const panel = list.current
-    if (!panel) return
-    if (active < 0) {
-      panel.scrollTop = 0
-      return
-    }
-    const line = panel.children.item(active)
-    if (!(line instanceof HTMLElement)) return
-    if (line.offsetTop < panel.scrollTop || line.offsetTop + line.offsetHeight > panel.scrollTop + panel.clientHeight) {
-      panel.scrollTop = Math.max(0, line.offsetTop - (panel.clientHeight - line.offsetHeight) / 2)
-    }
-  }, [active, track?.key])
-
-  return <section className="library-card lyric-card" aria-labelledby="lyric-heading">
-    <div className="card-heading"><h2 id="lyric-heading">歌词</h2></div>
-    {lines.length > 0 ? <ol className="lyrics" aria-label="同步歌词" ref={list}>
-      {lines.map((line, index) => <li key={index} aria-current={index === active ? 'true' : undefined}>
-        {line.text}
-      </li>)}
-    </ol> : <p className="empty-list">{track ? '这个录音版本暂无歌词。' : '播放录音后显示该版本的歌词。'}</p>}
-  </section>
 }
 
 function VideoImportForm({ inputId, label, button, input, busy, error, onInput, onSubmit }: {
@@ -509,7 +473,7 @@ function App() {
       setVideoTitleDraft(null)
       resetAudio()
       setCurrentKey(key)
-      showInspector('now')
+      if (inspector !== 'lyrics' || official.inlineOnly) showInspector('now')
     }
   }
 
@@ -1019,8 +983,12 @@ function App() {
 
   const menuVideo = trackMenu && !('key' in trackMenu.entry) ? trackMenu.entry : null
 
-  const featured = groups.flatMap(group => group.rows).find(row => row.audio)
-    ?? groups[0]?.rows[0]
+  useEffect(() => {
+    const page = panels.find(item => item.id === panel)?.label
+    document.title = currentTitle
+      ? (playing ? '▶ ' : '') + currentTitle + ' · 拾音'
+      : page + ' · 拾音 Music Player'
+  }, [currentTitle, playing, panel])
 
   function openLocalImport() {
     setFileError('')
@@ -1032,11 +1000,18 @@ function App() {
     setInspectorOpen(false)
   }
 
-  return <div className="app-shell" data-video-expanded={expanded || undefined}>
+  function returnHome() {
+    setInspectorOpen(false)
+    setQuery('')
+    selectScope('', 'auto')
+    mainView.current?.scrollTo(0, 0)
+  }
+
+  return <div className="app-shell" data-video-expanded={expanded || undefined} data-playing={playing || undefined}>
     <aside className="sidebar">
-      <button type="button" className="brand" onClick={() => navigateTo('catalog')} aria-label="Music Player · 曲库">
-        <span className="brand-mark"><PlayerIcon name="waveform" size={22} /></span>
-        <strong>Music Player</strong>
+      <button type="button" className="brand" onClick={returnHome} aria-label="拾音 Music Player · 返回曲库首页">
+        <img className="brand-mark" src="/mark.svg" width="40" height="40" alt="" />
+        <span><strong>拾音</strong><small>Music Player</small></span>
       </button>
       <nav className="sidebar-nav" aria-label="音乐资料库">
         <p className="sidebar-label">资料库</p>
@@ -1087,6 +1062,7 @@ function App() {
             placeholder="搜索歌曲、歌手或 B 站链接" autoComplete="off" maxLength={1024} />
           <kbd>Ctrl K</kbd>
         </form>
+        <Appearance />
         <button type="button" className="secondary topbar-import" aria-label="导入音频" title="导入音频" onClick={openLocalImport}>
           <PlayerIcon name="import" size={17} /><span>导入音频</span>
         </button>
@@ -1096,25 +1072,14 @@ function App() {
         <header className="page-header">
           <h1>{panels.find(item => item.id === panel)?.label}</h1>
           {panel === 'catalog' && <div className="search-scope" role="group" aria-label="搜索范围">
-            <button type="button" aria-pressed={!showBilibili} onClick={() => selectScope(query.trim(), 'catalog')}>已收录与导入</button>
+            <button type="button" aria-pressed={!showBilibili} onClick={() => selectScope(query.trim(), 'catalog')}>我的曲库</button>
             <button type="button" aria-pressed={showBilibili} onClick={() => selectScope(query.trim(), 'bilibili')}>B 站搜索</button>
           </div>}
         </header>
         {panel === 'catalog' && <>
-          {!search.query && !showBilibili && featured && <section className="library-feature" aria-labelledby="feature-title">
-            <p><PlayerIcon name="waveform" size={16} /> 曲库精选</p>
-            <h2 id="feature-title">{featured.entry.title}</h2>
-            <p className="feature-source">{[featured.artist, featured.detail].filter(Boolean).join(' · ')}</p>
-            <div className="feature-actions">
-              <button type="button" className="feature-play" onClick={() => playResult(featured.entry)}>
-                <PlayerIcon name="play" size={19} /> 立即播放
-              </button>
-              <button type="button" className="feature-add" aria-label={'将「' + featured.entry.title + '」加入歌单'}
-                title="加入歌单" aria-haspopup="menu" onClick={event => openTrackMenu(featured.entry, event, true)}>
-                <PlayerIcon name="plus" size={19} />
-              </button>
-            </div>
-          </section>}
+          {!loading && !search.query && !showBilibili && <LibraryFeature groups={groups} history={library.history}
+            current={currentKey} playing={playing} play={item => currentKey === entryKey(item) ? toggleDockPlayback() : playResult(item)}
+            add={openTrackMenu} />}
           {!showBilibili && (videoError || videoBusy) && <p className={videoError ? 'error' : 'empty-list'}
             role={videoError ? 'alert' : 'status'}>{videoError || '正在导入 B 站曲目…'}</p>}
           {showingSearchCards ? <BilibiliSearch key={search.submission} query={search.query}
@@ -1256,6 +1221,7 @@ function App() {
     <aside aria-label="播放面板" id="playback-inspector" className={'playback-inspector' + (inspectorOpen ? ' is-open' : '')}>
       <div className="inspector-heading">
         <div><PlayerIcon name="headphones" size={19} /><h2>播放面板</h2></div>
+        {playing && <span className="live-meter" aria-hidden="true"><i /><i /><i /><i /><i /></span>}
         <button type="button" className="icon-button inspector-close" aria-label="关闭播放面板" title="关闭"
           onClick={() => setInspectorOpen(false)}><PlayerIcon name="close" size={19} /></button>
       </div>
@@ -1263,7 +1229,7 @@ function App() {
         {inspectorTabs.map(tab => <button type="button" key={tab.id} aria-pressed={inspector === tab.id}
           onClick={() => setInspector(tab.id)}>{tab.label}</button>)}
       </div>
-      <div className="inspector-scroll">
+      <div className="inspector-scroll" data-view={inspector}>
         <section className="now-panel" ref={nowPlayingSection} tabIndex={-1} hidden={inspector !== 'now'} aria-labelledby="now-playing-title">
           {official.src ? <iframe title="B 站官方播放器" className="official-player" key={official.frameKey}
             src={official.src} ref={official.frame} allow="autoplay; fullscreen; picture-in-picture"
@@ -1324,7 +1290,10 @@ function App() {
           }))}</ul> : <p className="empty-list">播放曲目，或通过曲目菜单添加到队列。</p>}
           <div className="queue-options">播放模式 <ModePicker mode={library.playbackMode} change={changeMode} /></div>
         </section>
-        {inspector === 'lyrics' && <Lyrics track={current?.audioUrl ? current : undefined} currentTime={currentTime} />}
+        {inspector === 'lyrics' && <TimedLyrics key={currentKey + ':' + usingOfficial}
+          source={usingOfficial && currentBilibili ? videoKey(currentBilibili) : undefined}
+          title={currentTitle} localLines={current?.lyrics} position={usingOfficial ? media?.position : currentTime}
+          duration={dockDuration} canSeek={!!canSeek} videoOnly={jumpOnly} seek={seekInDock} />}
       </div>
     </aside>
 

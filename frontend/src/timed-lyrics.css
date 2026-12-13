@@ -1,0 +1,38 @@
+.sheet { color: var(--text); display: flex; flex-direction: column; gap: 12px; min-height: 0; height: 100%; }
+.sheet h3 { font-size: 16px; line-height: 1.48; text-wrap: pretty; overflow-wrap: anywhere; }
+.sheet-actions, .sheet-adjust > div { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.sheet-adjust { padding: 8px 10px 12px; background: var(--canvas); border-radius: 12px; border: 1px solid var(--line); }
+.sheet-adjust > div { justify-content: space-between; }
+.sheet-adjust > div + div { margin-top: 4px; }
+.sheet-adjust strong { font-size: 13px; }
+.sheet-adjust output { color: var(--accent); font-weight: 650; font-size: 13px; font-variant-numeric: tabular-nums; }
+.sheet button.secondary, .sheet .text-button, .sheet .danger-link { min-height: 28px; font-size: 12px; padding: 5px 8px; }
+.sheet-note { color: var(--muted); font-size: 12px; line-height: 1.65; }
+.sheet .lyrics {
+  position: relative;
+  overflow: auto;
+  min-height: 140px;
+  max-height: 100%;
+  overscroll-behavior: contain;
+  padding: 0 2px;
+  scrollbar-width: thin;
+  list-style: none;
+  color: var(--muted);
+  line-height: 1.5;
+}
+.sheet .lyrics li { padding: 0; font-size: 15px; border-radius: 10px; }
+.sheet .lyrics button { display: grid; grid-template-columns: max-content 1fr; align-items: baseline; width: 100%; text-align: left; border: none;
+  padding: 13px 10px; background: transparent; color: inherit; border-radius: inherit; gap: 7px; overflow-wrap: anywhere; }
+.sheet .lyrics time { font-variant-numeric: tabular-nums; font-size: 11px; opacity: .9; }
+.sheet .lyrics button:hover:enabled { background: #805cd213; }
+.sheet .lyrics button:focus-visible { outline-offset: -2px; }
+.sheet .lyrics [aria-current="true"] { color: var(--accent); background: var(--selected); font-weight: 650; }
+.sheet .lyrics button:disabled { opacity: .75; }
+.online-lyrics, .lyric-match { display: grid; gap: 10px; min-width: 0; font-size: 13px; }
+.online-lyrics { border: 1px solid var(--line); border-radius: 12px; padding: 14px; background: var(--canvas); }
+.online-lyrics fieldset { display: grid; grid-template-columns: minmax(0,1fr) auto minmax(0,1fr); margin: 0; padding: 0; border: 0; min-width: 0; }
+.online-lyrics input { min-width: 0; width: 100%; padding: 8px; background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 7px; }
+.online-lyrics button.primary { min-height: 38px; }
+.online-lyrics .text-button { font-size: 18px; }
+.lyric-match { overflow-wrap: anywhere; background: var(--panel); padding: 12px; border-radius: 8px; }
+@media (max-height: 545px) { .sheet { gap: 6px; } .sheet h3 { font-size: 14px; } }

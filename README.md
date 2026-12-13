@@ -1,4 +1,4 @@
-# Music Player
+# 拾音 · Music Player
 
 在「曲库」输入歌名，按回车。没找到本地曲目时自动显示 B 站视频卡片，也可以点「B 站搜索」查看其他版本。搜索、加入歌单和 Windows 联动播放都不需要加载浏览器扩展或登录 B 站。
 
@@ -10,11 +10,18 @@
 .\start.cmd
 ```
 
-启动脚本会构建前后端，启动只监听本机的 Spring Boot 服务，然后打开独立的 Edge 播放窗口。如果指定端口已有同版服务，脚本会直接打开窗口。关闭窗口后，本次由脚本启动的服务会一起停止。需要从源码重新打包时请先停掉旧服务。端口冲突可用 `.\start.cmd -Port 18766`。
+启动脚本会打包前后端，只在 [127.0.0.1:18765](http://127.0.0.1:18765/) 启动 Spring Boot，然后打开独立 Edge 播放窗口。如果已有播放器服务，脚本会复用它。其他程序占用端口时，脚本会报告冲突并结束。关闭独立窗口也会停止本次启动的服务，之前已经在运行的服务保持不变。
 
-**浏览器和独立窗口分开存储歌单。** 从原浏览器的「本地歌单 → 导出歌单」保存 JSON，再在新窗口的「本地歌单 → 导入歌单」选择该文件。同名歌单按曲目合并，重复导入会去重。导出的数据包含已有 B 站曲目和歌单内的内置录音引用。自行导入或绑定的音频文件、歌词保留在原浏览器的 IndexedDB 中。
+**浏览器和独立窗口分开存储歌单。** 从原浏览器的「本地歌单 → 导出歌单」保存 JSON，再在新窗口的「本地歌单 → 导入歌单」选择该文件。同名歌单按曲目合并，重复导入会去重。导出的数据包含已有 B 站曲目和歌单内的内置录音引用。音频文件及随音频导入的歌词保留在原浏览器的 IndexedDB。单独绑定的 B 站歌词和时间校准保留在该浏览器的本地存储中。
 
-只需要网页版本时执行 `.\start.cmd -WebOnly`，然后打开 [http://127.0.0.1:18765/](http://127.0.0.1:18765/)，终端按 Ctrl+C 可停止。更换端口或改用 localhost 也会切换本地存储空间。
+只需要网页版本时执行 `.\start.cmd -WebOnly`，然后打开 [http://127.0.0.1:18765/](http://127.0.0.1:18765/)，终端按 Ctrl+C 可停止。请固定使用这个地址，改用 localhost 会让浏览器切换存储空间。
+
+## 页面与操作
+
+- 左上角音符返回曲库。页面和标签使用同一个图标。标签显示当前曲名，播放时带 ▶。
+- 首页精选优先展示最近听过的版本。左右切换不会切歌，点播放或加号才会执行对应操作。
+- 搜索栏旁边的太阳或月亮可以切换外观。初次打开跟随系统，之后记住本地选择。系统偏好减少动态效果时会关闭动画。
+- 按 Ctrl+K 聚焦搜索。打开播放模式或曲目菜单后，可用方向键、Home 和 End 选择，Enter 确认，Esc 关闭。
 
 ## 快速加歌
 
@@ -48,7 +55,9 @@ B 站搜索适配器使用现有网页查询能力，供本机验证，未确认
 
 ## 开发与打包
 
-可在 IDE 导入根 `pom.xml`，从 `music-player-app` 运行 `local.music.MusicPlayerApplication`。工作目录设为项目根目录或 `music-player-app`，确保已安装前端依赖且 `node.exe` 在 PATH 中。旧版升级后需重新加载 Maven 依赖并重启 Java 服务。开发前端时，在另一个终端运行以下命令，打开 [Vite 页面](http://localhost:5173/)。若后端使用自定义端口，在启动 Vite 的终端把 `MUSIC_PLAYER_PORT` 设为同一个端口。
+页面、媒体、REST 和播放通信共用一个 Spring Boot 服务。端口由 `music-player-app/src/main/resources/application.properties` 的 `server.port` 定义。启动脚本从同一个文件读取。切换代码版本时先停止旧进程。
+
+可在 IDE 导入根 `pom.xml`，从 `music-player-app` 运行 `local.music.MusicPlayerApplication`。将工作目录设为项目根目录，确保 `node.exe` 在 PATH 中。希望修改前端后刷新即可预览时，给这个应用添加程序参数 `--spring.web.resources.static-locations=file:./frontend/dist/,classpath:/static/`。先在根目录运行下列命令，等第一次构建完成再启动应用。`dev` 只监听文件并重建静态资源，不开启额外的 HTTP 服务。
 
 ```powershell
 npm.cmd --prefix frontend ci
@@ -69,7 +78,12 @@ npm.cmd --prefix frontend run build
 
 ```powershell
 .\mvnw.cmd -s .mvn/settings.xml -pl music-player-app -am test
+node frontend/tests/layout.mjs 18765 target/layout
 node frontend/tests/live-player.mjs 18765 target/live-player
+node frontend/tests/lyrics-file.mjs web target/lyrics-file
+node frontend/tests/lyrics-file.mjs desktop target/lyrics-file
+node frontend/tests/lyrics.mjs target/lyrics web
+node frontend/tests/lyrics.mjs target/lyrics desktop
 ```
 
 验证覆盖搜索「明天你好」、右键新建和加入、拖放封面和标题、更多操作菜单、重复去重、刷新、迁移后播放、播放和暂停时拖动《青花瓷》、官方控件反向同步、音量、自动切到《小星星》以及网页初次点歌、暂停、定位、单曲重播、歌单跨尾、随机两轮、顺序停止和刷新恢复。使用《想你的夜》和《就是爱你》验证同一个后台播放器连续自动切歌。搜索「天天 陶喆」时，验证右键能加入指定歌单、刷新后内容保留、卡片不出现预选歌单按钮，播放时当前标签页不弹出新页面。以实际视频时间、音频解码计数、媒体事件、DOM 和保存的歌单交叉核对。
@@ -89,6 +103,10 @@ node frontend/tests/live-player.mjs 18765 target/live-player
 曲库在 `music-player-app/src/main/resources/catalog/songs.json`。曲库存视频标识、分 P 和关联类型，应用用例通过播放端口生成预览地址。`RECORDING` 表示视频对应这条录音，`SAME_SONG` 表示同一首歌的另一个版本。
 
 ## 音源与歌词
+
+播放 B 站曲目时，点「歌词」可核对歌名和歌手、对调两项或直接导入 UTF-8 格式的 LRC。只有点击「查找歌词」后，浏览器才会向 LRCLIB 查询歌名、歌手和可用的时长。确认版本后点击「使用此版歌词」，歌词只绑定当前 BV 号和分 P。支持点击跳转、提前或延后半秒、重置及解除绑定。实时滚动依赖底栏与播放器联动。翻唱或现场版可能匹配不到，或需要另行校准。
+
+在线验证用《花海》核对真实搜索结果、匹配行数、逐行跳转和刷新后绑定。文件验证用 `frontend/tests/mary.lrc` 和对应视频核对时间，确认切歌不会串词。依赖外部曲目仍可用及网络畅通。
 
 《玛丽有只小羊羔》和《小星星》的 MP3 是本项目按公版曲调新编的器乐伴奏，英文歌词按伴奏开始对应乐句的时间对齐。两段关联的 B 站视频是同曲的其他演出或制作版本。这两首录音默认播放应用随附的 MP3。[传统童谣资料](https://teach.peabody.kids/preschool/top-ten/public-domain-song-collections) · [B 站外链播放器文档](https://player.bilibili.com/)
 

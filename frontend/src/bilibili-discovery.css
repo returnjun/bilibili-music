@@ -40,7 +40,7 @@
   gap: 5px;
   padding: 10px 18px;
   border-bottom: 1px solid var(--line);
-  background: #f8f8fc;
+  background: var(--canvas);
 }
 .bili-drag-hint { display: flex; align-items: center; gap: 5px; color: var(--muted); font-size: 12px; line-height: 1.45; }
 .bili-drag-hint svg { color: var(--accent); }
@@ -67,7 +67,7 @@
   transition: border-color .15s ease, box-shadow .15s ease, transform .15s ease;
 }
 .bili-card:hover {
-  border-color: #cdbfeb;
+  border-color: var(--tint);
   box-shadow: 0 7px 18px #3a27530f;
   transform: translateY(-1px);
 }
@@ -88,6 +88,8 @@
     linear-gradient(140deg, #eee8f5, #dfd3ea);
 }
 .bili-cover img { position: absolute; inset: 0; display: block; width: 100%; height: 100%; object-fit: cover; }
+.bili-cover img { transition: scale .35s ease; }
+.bili-card:hover .bili-cover img { scale: 1.04; }
 .bili-cover-fallback { display: grid; width: 100%; height: 100%; place-items: center; color: #8b75a7; }
 .bili-cover-play {
   position: absolute;
@@ -105,7 +107,7 @@
   opacity: .88;
   backdrop-filter: blur(2px);
 }
-.bili-cover-play:hover { background: var(--accent); opacity: 1; }
+.bili-cover-play:hover { background: var(--solid); opacity: 1; }
 .bili-cover-play:focus-visible { outline-offset: 3px; }
 .bili-duration {
   position: absolute;
@@ -125,7 +127,7 @@
   left: 7px;
   padding: 3px 7px;
   border-radius: 999px;
-  background: var(--accent);
+  background: var(--solid);
   color: #fff;
   font-size: 10px;
   font-weight: 700;
@@ -169,7 +171,7 @@
 .bili-card.skeleton { pointer-events: none; }
 .bili-card.skeleton .bili-cover,
 .bili-card.skeleton .bili-card-body span {
-  background: linear-gradient(90deg, #f0ecf2 25%, #f8f5f9 37%, #f0ecf2 63%);
+  background: linear-gradient(90deg, var(--line) 25%, var(--subtle) 37%, var(--line) 63%);
   background-size: 400% 100%;
   animation: bili-shimmer 1.4s ease infinite;
 }

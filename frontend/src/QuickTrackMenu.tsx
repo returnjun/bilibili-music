@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef } from 'react'
-import type { KeyboardEvent } from 'react'
+import { navigateMenu } from './menuNavigation'
 import type { Playlist } from './library'
 
 export function QuickTrackMenu({ x, y, title, entryKey, playlists, trigger, onChoose, onCreate, onPlay, onNext, onQueue, onAudio, close }: {
@@ -62,27 +62,7 @@ export function QuickTrackMenu({ x, y, title, entryKey, playlists, trigger, onCh
     }
   }, [trigger])
 
-  function navigate(event: KeyboardEvent<HTMLDivElement>) {
-    if (event.key === 'Escape' || event.key === 'Tab') {
-      if (event.key === 'Escape') {
-        event.preventDefault()
-        if (trigger?.isConnected) trigger.focus({ preventScroll: true })
-      }
-      close()
-      return
-    }
-    if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return
-    const buttons = Array.from(ref.current?.querySelectorAll<HTMLButtonElement>('button:not(:disabled)') ?? [])
-    if (!buttons.length) return
-    event.preventDefault()
-    const index = buttons.findIndex(button => button === document.activeElement)
-    const increment = event.key === 'ArrowDown' ? 1 : -1
-    const next = event.key === 'Home' ? 0 : event.key === 'End' ? buttons.length - 1
-      : (index + increment + buttons.length) % buttons.length
-    buttons[next].focus()
-  }
-
-  return <div ref={ref} className="music-quick-menu" role="menu" aria-label={'曲目操作 · ' + title} onKeyDown={navigate}>
+  return <div ref={ref} className="music-quick-menu" role="menu" aria-label={'曲目操作 · ' + title} onKeyDown={event => navigateMenu(event, trigger, close)}>
     <div className="music-quick-items" role="group" aria-label="加入歌单">
       <p aria-hidden="true">加入歌单</p>
       {playlists.map(item => <button role="menuitem" type="button" key={item.id}

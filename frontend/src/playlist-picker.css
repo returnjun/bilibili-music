@@ -40,7 +40,6 @@
 }
 
 .playlist-picker-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 6px; }
-.track-playlist-action { flex: none; margin-right: 5px; }
 
 .playlist-feedback {
   pointer-events: none;

@@ -21,6 +21,11 @@ const library = page => page.evaluate(() => JSON.parse(localStorage.getItem('bil
 const click = (scope, name) => scope.getByRole('button', { name, exact: typeof name === 'string' }).click()
 const shot = (page, name) => page.screenshot({ path: resolve(out, name + '.png'), animations: 'disabled' })
 const dock = page => page.locator('.music-dock')
+async function pickMode(page, mode) {
+  const labels = { order: '顺序播放', list: '歌单循环', one: '单曲循环', shuffle: '随机循环' }
+  await dock(page).locator('.playback-mode').click()
+  await page.getByRole('menuitemradio', { name: labels[mode], exact: true }).click()
+}
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms))
 async function until(read, test, label, timeout = 18000) {
   const end = Date.now() + timeout
@@ -302,7 +307,7 @@ async function biliPair(page) {
   await page.locator('.bili-card').filter({hasText:second.title}).click({button:'right'})
   await page.getByRole('menuitem',{name:'test',exact:true}).click()
   await page.locator('.sidebar-list-item').filter({hasText:'test'}).click()
-  await dock(page).getByLabel('播放模式').selectOption('list')
+  await pickMode(page, 'list')
   await page.locator('.playlist-detail .track-select').last().click()
   const listen = async (num, bvid) => {
     await until(()=>log.loads.length,count=>count===num,'load count')
@@ -355,9 +360,9 @@ async function cycles(page) {
       sample = state
     })
   })
-  const picker = dock(page).getByLabel('播放模式')
+  const picker = dock(page).locator('.playback-mode')
   async function choose(value) {
-    await picker.selectOption(value)
+    await pickMode(page, value)
     await until(()=>library(page),l=>l.playbackMode===value,'persist mode')
   }
   const songs = await search(page, '青花瓷')
@@ -438,8 +443,8 @@ async function cycles(page) {
   assert.deepEqual((await library(page)).queue,log.queue)
   await shot(page,'11-shuffle')
   await page.reload()
-  assert.equal(await picker.inputValue(),'shuffle')
-  log.restored=await picker.inputValue()
+  assert.equal(await picker.getAttribute('data-mode'),'shuffle')
+  log.restored=await picker.getAttribute('data-mode')
   await choose('one')
   await page.locator('.sidebar-list-item').filter({hasText:'通勤'}).click()
   await rows.last().click()

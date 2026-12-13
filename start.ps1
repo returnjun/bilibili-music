@@ -1,5 +1,5 @@
+[CmdletBinding()]
 param(
-    [string]$Port = $(if ($env:MUSIC_PLAYER_PORT) { $env:MUSIC_PLAYER_PORT } else { '18765' }),
     [switch]$WebOnly
 )
 
@@ -35,21 +35,21 @@ $buildLock = $null
 $runtimeJar = $null
 $service = $null
 try {
-    $portNumber = 0
-    if (-not [int]::TryParse($Port, [ref]$portNumber) -or $portNumber -lt 1 -or $portNumber -gt 65535) {
-        throw 'Specify a port between 1 and 65535, for example: .\start.cmd -Port 18766'
-    }
+    $settings = Get-Content -LiteralPath 'music-player-app\src\main\resources\application.properties' -Raw | ConvertFrom-StringData
+    $portNumber = [int]$settings['server.port']
+    if ($portNumber -lt 1 -or $portNumber -gt 65535) { throw 'Invalid server.port in application.properties.' }
 
     $listener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, $portNumber)
     $listener.ExclusiveAddressUse = $true
     try {
         $listener.Start()
     } catch {
-        if (-not $WebOnly -and (Test-PlayerService $portNumber)) {
-            Open-PlayerWindow $portNumber
+        if (Test-PlayerService $portNumber) {
+            Write-Host "Music Player is already running at http://127.0.0.1:$portNumber/"
+            if (-not $WebOnly) { Open-PlayerWindow $portNumber }
             return
         }
-        throw "Cannot bind 127.0.0.1:$portNumber. Close the previous player or choose a free port with .\start.cmd -Port 18766."
+        throw "Cannot bind 127.0.0.1:$portNumber. Close the conflicting service before starting Music Player."
     } finally {
         $listener.Stop()
     }
@@ -109,9 +109,7 @@ try {
 
     $installedLock = Get-Item -LiteralPath 'frontend\node_modules\.package-lock.json' -ErrorAction SilentlyContinue
     $projectLock = Get-Item -LiteralPath 'frontend\package-lock.json'
-    $manifest = Get-Item -LiteralPath 'frontend\package.json'
     if (-not $installedLock -or $installedLock.LastWriteTimeUtc -lt $projectLock.LastWriteTimeUtc -or
-        $installedLock.LastWriteTimeUtc -lt $manifest.LastWriteTimeUtc -or
         -not (Test-Path -LiteralPath 'frontend\node_modules\playwright-core\package.json' -PathType Leaf) -or
         -not (Test-Path -LiteralPath 'frontend\node_modules\.bin\vite.cmd' -PathType Leaf) -or
         -not (Test-Path -LiteralPath 'frontend\node_modules\.bin\tsc.cmd' -PathType Leaf)) {
