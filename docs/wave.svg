@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 220 68" fill="none">
+  <defs>
+    <linearGradient id="spectrum">
+      <stop stop-color="#8966ee" stop-opacity="0"/>
+      <stop offset=".19" stop-color="#a789fa"/>
+      <stop offset=".46" stop-color="#7445eb"/>
+      <stop offset=".68" stop-color="#ca86cd"/>
+      <stop offset=".86" stop-color="#9c7ff6"/>
+      <stop offset="1" stop-color="#8966ee" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+  <path stroke="url(#spectrum)" stroke-width="4" stroke-linecap="round"
+        d="M2 34v.1 M11 33v2 M20 30v8 M29 32v4 M38 25v18 M47 19v30 M56 28v12
+           M65 31v6 M74 25v18 M83 16v36 M92 7v54 M101 21v26 M110 26v16 M119 17v34
+           M128 23v22 M137 30v8 M146 26v16 M155 14v40 M164 21v26 M173 30v8 M182 27v14
+           M191 31v6 M200 33v2 M209 32v4 M218 34v.1"/>
+</svg>
