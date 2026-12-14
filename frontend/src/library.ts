@@ -1,4 +1,5 @@
 import { readPlaybackMode } from './playbackOrder'
+import { newId } from './identifier'
 import type { PlaybackMode } from './playbackOrder'
 
 export interface LyricLine {
@@ -151,6 +152,25 @@ export function videoKey(video: BilibiliVideo) {
   return 'video:' + video.bvid + ':P' + video.page
 }
 
+export function lyricStorageKey(key: string) {
+  return 'music-lyrics-v1:' + key
+}
+
+export function removeImportedTrack(library: Library, key: string): Library {
+  const videos = library.videos.filter(video => videoKey(video) !== key)
+  if (videos.length === library.videos.length && !key.startsWith('local:')) return library
+
+  const withoutTrack = (keys: string[]) => keys.filter(item => item !== key)
+  return {
+    ...library,
+    videos,
+    queue: withoutTrack(library.queue),
+    history: withoutTrack(library.history),
+    playlists: library.playlists.map(list => list.tracks.includes(key)
+      ? { ...list, tracks: withoutTrack(list.tracks) } : list),
+  }
+}
+
 function persistentKeys(value: unknown) {
   if (!Array.isArray(value)) return []
   return [...new Set(value.filter((key): key is string => typeof key === 'string'
@@ -245,7 +265,7 @@ export function importPlaylists(text: string, library: Library, recordings: Map<
     if (!isRecord(item) || typeof item.name !== 'string' || !Array.isArray(item.tracks)) continue
     const name = item.name.trim().slice(0, 64)
     if (!name) continue
-    const id = byName.get(name) ?? crypto.randomUUID()
+    const id = byName.get(name) ?? newId()
     const tracks = new Set(lists.get(id)?.tracks)
     for (const key of persistentKeys(item.tracks)) {
       if (videos.has(key) || (key.startsWith('recording:') && recordings.get(key)?.audioUrl)) tracks.add(key)

@@ -2,13 +2,17 @@ import { StrictMode, useEffect, useLayoutEffect, useMemo, useRef, useState } fro
 import type { DragEvent, FormEvent, MouseEvent } from 'react'
 import { createRoot } from 'react-dom/client'
 import { useOfficialPlayer } from './useOfficialPlayer'
+import { newId } from './identifier'
+import { PhoneGate, PhoneConnection } from './PhoneConnection'
+import type { Phone } from './PhoneConnection'
 import { Appearance } from './Appearance'
 import { LibraryFeature } from './LibraryFeature'
 import { ModePicker } from './ModePicker'
 import { usePlaybackOrder } from './playbackOrder'
 import type { PlaybackMode } from './playbackOrder'
 import { PlaybackPosition, rangeProgress } from './PlaybackPosition'
-import { importPlaylists, nameSelectedVideo, parseLrc, playlistArchive, readLibrary, resolveVideo, saveLibrary, searchSongs, trackFor, videoKey } from './library'
+import { importPlaylists, lyricStorageKey, nameSelectedVideo, parseLrc, playlistArchive, readLibrary, removeImportedTrack,
+  resolveVideo, saveLibrary, searchSongs, trackFor, videoKey } from './library'
 import type { BilibiliVideo, Playlist, Song, Track } from './library'
 import { BilibiliSearch } from './BilibiliSearch'
 import { bilibiliLinkInText, hasEntryDrag, readEntryDrag, writeEntryDrag } from './bilibiliDrop'
@@ -18,13 +22,19 @@ import type { PlaylistDestination } from './PlaylistPicker'
 import { MusicResults } from './MusicResults'
 import type { ResultGroup, ResultRow } from './MusicResults'
 import { QuickTrackMenu } from './QuickTrackMenu'
+import { DeleteImportDialog } from './DeleteImportDialog'
 import { PlayerIcon } from './PlayerIcon'
 import { TrackArtwork } from './TrackArtwork'
 import { TimedLyrics } from './TimedLyrics'
+import { lyricsHint } from './lyricsProvider'
 import { listLocalAudio, removeLocalAudio, saveLocalAudio } from './localAudio'
 import type { StoredLocalAudio } from './localAudio'
+import { catalogVideo, inspectMedia, localTargets, mediaTypes } from './localMediaMatch'
+import { LocalMatchDialog } from './LocalMatchDialog'
+import type { BindingChoice } from './LocalMatchDialog'
 import './style.css'
 import './music-deck.css'
+import './mobile.css'
 
 const panels = [
   { id: 'catalog', label: '曲库', icon: 'library' },
@@ -46,6 +56,10 @@ type SearchScope = 'auto' | 'catalog' | 'bilibili' | 'bilibili-fallback'
 type SearchRequest = { query: string; submission: number }
 type PlaylistEntry = Track | BilibiliVideo
 const noCatalogResults: Song[] = []
+// The official embed navigates to www.bilibili.com on mobile. Keep media
+// permissions limited to the embed and its actual mobile destination.
+const playerPermissions = ['autoplay', 'fullscreen', 'picture-in-picture']
+  .map(feature => feature + ' https://player.bilibili.com https://www.bilibili.com').join('; ')
 
 function entryKey(entry: PlaylistEntry) {
   return 'key' in entry ? entry.key : videoKey(entry)
@@ -53,7 +67,8 @@ function entryKey(entry: PlaylistEntry) {
 
 function audioTrack(recording: StoredLocalAudio, audioUrl: string): Track {
   return { id: recording.key, key: recording.key, title: recording.title, artist: recording.artist,
-    label: '本地音频', audioUrl, lyrics: recording.lyrics, videos: [] }
+    label: recording.key.startsWith('video:') ? '本机音源' : '本地音频',
+    durationSeconds: recording.durationSeconds, audioUrl, lyrics: recording.lyrics, videos: [] }
 }
 
 function appendKey(keys: string[], key: string) {
@@ -113,13 +128,7 @@ function resultGroups(songs: Song[], savedVideos: Map<string, BilibiliVideo>, de
   const groups = songs.flatMap(song => {
     const rows = song.recordings.flatMap(item => {
       const track = trackFor(song, item)
-      const videos = item.videos.flatMap(video => {
-        const saved = savedVideos.get(videoKey(video))
-        const clip = { ...video, ...saved, artist: saved?.artist ?? item.artist, label: saved?.label ?? item.label,
-          durationSeconds: saved?.durationSeconds ?? (item.audioUrl ? undefined : item.durationSeconds),
-          sourceTitle: saved?.sourceTitle ?? video.title }
-        return vid(nameSelectedVideo(clip, saved))
-      })
+      const videos = item.videos.flatMap(video => vid(catalogVideo(video, track, savedVideos.get(videoKey(video)))))
       return track.audioUrl ? [recording(track), ...videos] : videos
     })
     return rows.length ? [{ key: song.id, title: song.title, rows }] : []
@@ -162,7 +171,9 @@ function VideoImportForm({ inputId, label, button, input, busy, error, onInput, 
   </form>
 }
 
-function App() {
+function App({ phone }: { phone?: Phone }) {
+  const [connecting, setConnecting] = useState(false)
+  const [computerSound, setComputerSound] = useState(false)
   const [library, setLibrary] = useState(readLibrary)
   const [panel, setPanel] = useState<Panel>('catalog')
   const [inspector, setInspector] = useState<Inspector>('now')
@@ -173,6 +184,7 @@ function App() {
   const [playlistEntry, setPlaylistEntry] = useState<PlaylistEntry | null>(null)
   const [createWithTrack, setCreateWithTrack] = useState(false)
   const [trackMenu, setTrackMenu] = useState<{ entry: PlaylistEntry; x: number; y: number; trigger: HTMLElement | null; playlistOnly: boolean } | null>(null)
+  const [deletion, setDeletion] = useState<{ key: string; trigger: HTMLElement | null } | null>(null)
   const [playlistFeedback, setPlaylistFeedback] = useState('')
   const [scope, setScope] = useState<SearchScope>('auto')
   const [query, setQuery] = useState('')
@@ -191,6 +203,7 @@ function App() {
   const [fileError, setFileError] = useState('')
   const [fileBusy, setFileBusy] = useState(false)
   const [audioAttachment, setAudioAttachment] = useState<BilibiliVideo | null>(null)
+  const [matching, setMatching] = useState(false)
   const [currentKey, setSelectedKey] = useState<string | null>(null)
   const currentKeyRef = useRef<string | null>(null)
   const [currentTime, setCurrentTime] = useState(0)
@@ -212,12 +225,15 @@ function App() {
   const archiveField = useRef<HTMLInputElement>(null)
   const localImport = useRef<HTMLDialogElement>(null)
   const activeTrack = useRef<Track | null>(null)
+  const replayAfterSeek = useRef(false)
   const objectUrls = useRef(new Map<string, string>())
   const writingAudio = useRef(false)
   const attachmentDialog = useRef<HTMLDialogElement>(null)
 
   const playlist = library.playlists.find(item => item.id === playlistId)
   const videos = useMemo(() => new Map(library.videos.map(clip => [videoKey(clip), clip])), [library.videos])
+  const matchTargets = useMemo(() => localTargets(catalogRecords, videos), [catalogRecords, videos])
+  const matchedKeys = useMemo(() => Array.from(videos.keys()).filter(key => device.has(key)), [videos, device])
   const records = useMemo(() => new Map([...catalogRecords, ...device]), [catalogRecords, device])
   const isPlayable = (key: string) => !!records.get(key)?.audioUrl || videos.has(key)
   const current = currentKey ? records.get(currentKey) : undefined
@@ -384,9 +400,10 @@ function App() {
     action(trackMenu.entry)
   }
 
-  function playTrack(track: Track) {
+  function playTrack(track: Track, restart = false) {
     const player = audio.current
     if (!player || !track.audioUrl) return
+    replayAfterSeek.current = false
     const changed = activeTrack.current?.key !== track.key || activeTrack.current.audioUrl !== track.audioUrl
     if (changed) {
       activeTrack.current = track
@@ -394,8 +411,16 @@ function App() {
       setCurrentKey(track.key)
       setCurrentTime(0)
       setDuration(0)
-      player.src = track.audioUrl
+      player.src = phone?.mediaTicket && track.audioUrl.startsWith('/media/')
+        ? track.audioUrl + '?ticket=' + encodeURIComponent(phone.mediaTicket) : track.audioUrl
     } else if (player.ended) {
+      // WebKit can pause a play() issued while the completed stream is
+      // still rewinding. Resume only after the media confirms the seek.
+      replayAfterSeek.current = true
+      setPlaybackStatus('正在加载')
+      player.currentTime = 0
+      return
+    } else if (restart) {
       player.currentTime = 0
     }
     setLibrary(previous => ({ ...previous, queue: appendKey(previous.queue, track.key) }))
@@ -409,6 +434,7 @@ function App() {
   }
 
   function resetAudio() {
+    replayAfterSeek.current = false
     activeTrack.current = null
     const player = audio.current
     if (player?.hasAttribute('src')) {
@@ -455,8 +481,7 @@ function App() {
         return
       }
       if (usingOfficial) {
-        if (official.error) official.reconnect()
-        else if (media) official.send({ action: playing ? 'pause' : 'play' })
+        if (official.error || media || phoneDock) toggleDockPlayback()
         else revealPlayer()
         return
       }
@@ -466,14 +491,14 @@ function App() {
       videos: storeVideo(previous.videos, video),
       queue: appendKey(previous.queue, key),
     }))
-    fillVideoMetadata(video)
     if (attached?.audioUrl) {
       playTrack(attached)
     } else {
+      fillVideoMetadata(video)
       setVideoTitleDraft(null)
       resetAudio()
       setCurrentKey(key)
-      if (inspector !== 'lyrics' || official.inlineOnly) showInspector('now')
+      if (official.inlineOnly ? !usesPhonePlayer : inspector !== 'lyrics') showInspector('now')
     }
   }
 
@@ -504,12 +529,18 @@ function App() {
     setLibrary(previous => ({ ...previous, playbackMode }))
   }
 
+  function toggleShuffle() {
+    changeMode(library.playbackMode === 'shuffle' ? 'order' : 'shuffle')
+  }
+
+  function toggleDockSize() {
+    setExpandedVideo(largeDock ? null : currentKey)
+  }
+
   function restartTrack() {
-    if (usingOfficial) official.send({ action: 'restart' })
-    else if (current?.audioUrl && audio.current) {
-      audio.current.currentTime = 0
-      playTrack(current)
-    }
+    if (jumpOnly) official.seek(0)
+    else if (usingOfficial) official.send({ action: 'restart' })
+    else if (current?.audioUrl) playTrack(current, true)
   }
 
   function stepTrack(direction: -1 | 1) {
@@ -539,14 +570,18 @@ function App() {
     if (usingOfficial) {
       if (official.error) official.reconnect()
       else if (media) official.send({ action: media.ended ? 'restart' : playing ? 'pause' : 'play' })
+      else if (phoneDock) toggleDockSize()
       else if (jumpOnly) {
         revealPlayer()
         setExpandedVideo(expanded ? null : currentKey)
       }
       return
     }
-    if (dockPauses) audio.current?.pause()
-    else {
+    if (dockPauses) {
+      replayAfterSeek.current = false
+      audio.current?.pause()
+      setPlaybackStatus('已暂停')
+    } else {
       if (currentKey) playEntry(currentKey)
       else stepTrack(1)
     }
@@ -554,7 +589,7 @@ function App() {
 
   function seekInDock(position: number) {
     if (usingOfficial) {
-      if (jumpOnly) revealPlayer()
+      if (jumpOnly && !phoneDock) revealPlayer()
       official.seek(position)
       return
     }
@@ -712,6 +747,58 @@ function App() {
     setAudioAttachment(clip)
   }
 
+  // The video key remains the one identity in the library, playlists, lyrics
+  // and history. Only the playable source changes, never the remote URLs.
+  async function storeRecordings(entries: StoredLocalAudio[], clips: BilibiliVideo[], replace = false) {
+    const withClips = (before: typeof library) => {
+      const saved = new Map(before.videos.map(video => [videoKey(video), video]))
+      for (const clip of clips) if (!saved.has(videoKey(clip))) saved.set(videoKey(clip), clip)
+      return { ...before, videos: Array.from(saved.values()) }
+    }
+    if (clips.length && !saveLibrary(withClips(libraryRef.current))) throw new Error('无法保存曲目，请检查浏览器的存储权限。')
+    try {
+      await saveLocalAudio(entries, replace)
+    } catch (error) {
+      if (clips.length) setStorageAvailable(saveLibrary(libraryRef.current))
+      if (error instanceof DOMException && error.name === 'ConstraintError') throw new Error('曲目已有音源，请刷新后重试。')
+      throw new Error('文件未保存。请检查浏览器的可用空间和存储权限。')
+    }
+    const tracks = new Map<string, Track>()
+    for (const entry of entries) {
+      const url = URL.createObjectURL(entry.file)
+      const previous = objectUrls.current.get(entry.key)
+      if (currentKeyRef.current === entry.key) resetAudio()
+      objectUrls.current.set(entry.key, url)
+      if (previous) URL.revokeObjectURL(previous)
+      tracks.set(entry.key, audioTrack(entry, url))
+    }
+    setDevice(previous => new Map([...previous, ...tracks]))
+    if (clips.length) setLibrary(withClips)
+    return tracks
+  }
+
+  async function bindMatches(choices: BindingChoice[], playKey?: string) {
+    if (writingAudio.current) throw new Error('请等待音源保存完成。')
+    writingAudio.current = true
+    setFileBusy(true)
+    const selected = currentKeyRef.current
+    try {
+      const entries = choices.map(({ clip, file, durationSeconds }) => ({
+        key: videoKey(clip), title: clip.title, artist: clip.artist ?? '', file, durationSeconds, lyrics: [],
+      }))
+      const tracks = await storeRecordings(entries, choices.map(({ clip }) => clip))
+      const start = playKey && tracks.get(playKey)
+      if (start && currentKeyRef.current === selected) {
+        setLibrary(previous => ({ ...previous, queue: Array.from(new Set([...previous.queue, ...tracks.keys()])) }))
+        playTrack(start)
+      }
+      setPlaylistFeedback('已为 ' + tracks.size + ' 首 B 站曲目绑定本机音源')
+    } finally {
+      writingAudio.current = false
+      setFileBusy(false)
+    }
+  }
+
   async function importAudio(event: FormEvent<HTMLFormElement>, clip?: BilibiliVideo) {
     event.preventDefault()
     if (writingAudio.current) return
@@ -720,7 +807,7 @@ function App() {
     const file = input.get('audio-file')
     const lrc = input.get('lrc-file')
     if (!(file instanceof File) || !file.name || file.size === 0) {
-      setFileError('请选择音频文件。')
+      setFileError('请选择有效的音频或视频文件。')
       return
     }
     setFileError('')
@@ -733,23 +820,13 @@ function App() {
         lines = parseLrc(await lrc.text())
         if (lines.length === 0) throw new Error('LRC 文件中没有可用的歌词时间戳。')
       }
-      const key = clip ? videoKey(clip) : 'local:' + crypto.randomUUID()
+      const key = clip ? videoKey(clip) : 'local:' + newId()
       const recording = { key, title: clip?.title ?? (file.name.replace(/\.[^.]+$/, '') || file.name),
-        artist: clip?.artist ?? '', file, lyrics: lines }
-      await saveLocalAudio(recording)
-      const url = URL.createObjectURL(file)
-      const previousUrl = objectUrls.current.get(key)
-      const track = audioTrack(recording, url)
-      if (currentKeyRef.current === key) {
-        clearPlayer()
-        setCurrentKey(key)
-      }
-      objectUrls.current.set(key, url)
-      if (previousUrl) URL.revokeObjectURL(previousUrl)
-      setDevice(previous => new Map(previous).set(key, track))
+        artist: clip?.artist ?? '', ...await inspectMedia(file), lyrics: lines }
+      const tracks = await storeRecordings([recording], clip ? [clip] : [], !!clip && device.has(key))
+      const track = tracks.get(key)!
       if (clip) {
-        setLibrary(previous => previous.videos.some(item => videoKey(item) === key) ? previous
-          : { ...previous, videos: [...previous.videos, clip] })
+        if (currentKeyRef.current === key) playTrack(track)
         setPlaylistFeedback('已为「' + clip.title + '」绑定本地音源')
         attachmentDialog.current?.close()
       } else {
@@ -767,6 +844,49 @@ function App() {
     }
   }
 
+  function releaseDeviceAudio(key: string) {
+    setDevice(previous => {
+      const next = new Map(previous)
+      next.delete(key)
+      return next
+    })
+    const url = objectUrls.current.get(key)
+    if (url) URL.revokeObjectURL(url)
+    objectUrls.current.delete(key)
+  }
+
+  async function deleteImport(key: string, title: string) {
+    if (writingAudio.current) throw new Error('正在保存音频，请稍后再试。')
+    const before = libraryRef.current
+    const next = removeImportedTrack(before, key)
+    if (next === before || (!videos.has(key) && !device.has(key))) throw new Error('曲目已不存在。')
+
+    // Persist references before discarding a file. A failed IndexedDB transaction
+    // leaves the file intact, so restore the library and its lyric binding too.
+    const lyrics = lyricStorageKey(key)
+    let binding: string | null = null
+    writingAudio.current = true
+    try {
+      binding = localStorage.getItem(lyrics)
+      if (!saveLibrary(next)) throw new Error()
+      if (binding !== null) localStorage.removeItem(lyrics)
+      if (device.has(key)) await removeLocalAudio(key)
+    } catch {
+      setStorageAvailable(saveLibrary(libraryRef.current))
+      if (binding !== null) localStorage.setItem(lyrics, binding)
+      throw new Error('无法删除曲目，请检查浏览器的存储权限后重试。')
+    } finally {
+      writingAudio.current = false
+    }
+
+    if (currentKeyRef.current === key) clearPlayer()
+    if (device.has(key)) releaseDeviceAudio(key)
+    setLibrary(previous => previous === before ? next : removeImportedTrack(previous, key))
+    if (scope === 'auto' && search.query) setScope('catalog')
+    setDeletion(null)
+    setPlaylistFeedback('已从曲库删除「' + title + '」')
+  }
+
   async function detachAudio(clip: BilibiliVideo) {
     if (writingAudio.current) return
     const key = videoKey(clip)
@@ -776,14 +896,7 @@ function App() {
     try {
       await removeLocalAudio(key)
       if (currentKeyRef.current === key) clearPlayer()
-      setDevice(previous => {
-        const next = new Map(previous)
-        next.delete(key)
-        return next
-      })
-      const url = objectUrls.current.get(key)
-      if (url) URL.revokeObjectURL(url)
-      objectUrls.current.delete(key)
+      releaseDeviceAudio(key)
       setPlaylistFeedback('已解除「' + clip.title + '」的本地音源')
       attachmentDialog.current?.close()
     } catch {
@@ -803,17 +916,20 @@ function App() {
     window.setTimeout(() => URL.revokeObjectURL(url), 10000)
   }
 
+  function mergeArchive(text: string) {
+    const updated = importPlaylists(text, libraryRef.current, records)
+    if (!saveLibrary(updated)) throw new Error('浏览器存储空间不足，未导入歌单。')
+    setLibrary(updated)
+    setPlaylistId(updated.playlists[0]?.id ?? null)
+  }
+
   async function restorePlaylists(file: File) {
     try {
       if (file.size > 5 * 1024 * 1024) return setPlaylistFeedback('歌单文件超过 5 MB。')
-      const text = await file.text()
-      const updated = importPlaylists(text, libraryRef.current, records)
-      if (!saveLibrary(updated)) return setPlaylistFeedback('浏览器存储空间不足，未导入歌单。')
-      setLibrary(updated)
-      setPlaylistId(updated.playlists[0]?.id ?? null)
+      mergeArchive(await file.text())
       setPlaylistFeedback('已合并歌单和 B 站曲目，原有曲目已保留。')
-    } catch {
-      setPlaylistFeedback('请使用本播放器导出的 JSON 歌单文件。')
+    } catch (error) {
+      setPlaylistFeedback(error instanceof Error && error.message.includes('存储空间') ? error.message : '请使用本播放器导出的 JSON 歌单文件。')
     }
   }
 
@@ -822,7 +938,7 @@ function App() {
     const form = event.currentTarget
     const name = String(new FormData(form).get('name') ?? '').trim()
     if (!name) return
-    const added = { id: crypto.randomUUID(), name, tracks: [] }
+    const added = { id: newId(), name, tracks: [] }
     setLibrary(previous => ({ ...previous, playlists: [...previous.playlists, added] }))
     setPlaylistId(added.id)
     form.reset()
@@ -837,7 +953,7 @@ function App() {
   function addEntryToPlaylist(entry: PlaylistEntry, choice: PlaylistDestination) {
     const key = entryKey(entry)
     const destination = 'id' in choice ? libraryRef.current.playlists.find(item => item.id === choice.id)
-      : { id: crypto.randomUUID(), name: choice.name, tracks: [] as string[] }
+      : { id: newId(), name: choice.name, tracks: [] as string[] }
     if (!destination) {
       setPlaylistFeedback('目标歌单已删除，请重新选择。')
       return
@@ -875,7 +991,10 @@ function App() {
   }
 
   function playPlaylist(selected: Playlist, startKey?: string) {
-    const tracks = selected.tracks.filter(isPlayable)
+    playListKeys(selected.tracks.filter(isPlayable), startKey)
+  }
+
+  function playListKeys(tracks: string[], startKey?: string) {
     const first = order.startPlaylist(tracks, startKey)
     if (!first || !tracks.includes(first)) return
     setLibrary(previous => ({ ...previous, queue: tracks }))
@@ -928,7 +1047,7 @@ function App() {
   }
 
   const official = useOfficialPlayer(usingOfficial ? currentBilibili : undefined, rememberPlayed, finishTrack,
-    () => setPlaylistFeedback('B 站暂时无法响应，请检查官方播放器中的提示。'))
+    () => setPlaylistFeedback('B 站暂时无法响应，请检查官方播放器中的提示。'), computerSound)
   const media = official.media
   // Carry the user's volume between the two real players, including automatic next.
   useEffect(() => {
@@ -954,22 +1073,40 @@ function App() {
   }, [usingOfficial, currentKey, media?.volume, media?.muted])
 
   const jumpOnly = usingOfficial && official.inlineOnly
-  const expanded = usingOfficial && inspector === 'now' && expandedVideo === currentKey
+  const usesPhonePlayer = !!phone && official.inlineOnly
+  const phoneDock = usesPhonePlayer && usingOfficial
+  const largeDock = phoneDock && expandedVideo === currentKey
+  const dockSize = phoneDock ? largeDock ? 'large' : 'compact' : undefined
+  const expanded = usingOfficial && !phoneDock && inspector === 'now' && expandedVideo === currentKey
+  // Mount exactly one player. On a phone it stays in the persistent dock,
+  // independent of the current page, queue, lyrics and now-playing sheet.
+  const playerFrame = official.src && <iframe title="B 站官方播放器"
+    className={phoneDock ? 'official-player phone-video' : 'official-player'}
+    key={official.frameKey} src={official.src} ref={official.frame} allow={playerPermissions}
+    allowFullScreen referrerPolicy="strict-origin-when-cross-origin" />
   const playing = usingOfficial ? !!media && !media.paused && !media.ended
     : playbackStatus === '正在播放' || playbackStatus === '正在缓冲'
   const playingKey = playing ? currentKey : null
   const dockPauses = playing || (!usingOfficial && playbackStatus === '正在加载')
   const dockPosition = usingOfficial ? media?.position ?? official.position : currentTime
   const dockDuration = usingOfficial ? media?.duration ?? currentBilibili?.durationSeconds ?? 0 : duration
-  const canSeek = dockDuration > 0 && (usingOfficial ? jumpOnly || media?.seekable : !!current?.audioUrl)
+  const lyricsSource = currentBilibili && !current?.lyrics.length ? videoKey(currentBilibili) : undefined
+  const lyricHint = useMemo(() => currentBilibili ? lyricsHint(currentBilibili, catalogRecords) : undefined,
+    [currentBilibili, catalogRecords])
+  const canSeek = dockDuration > 0 && (usingOfficial ? jumpOnly || !!media?.seekable : !!current?.audioUrl)
   const dockVolume = media?.volume ?? volume
   const dockMuted = (media?.muted ?? muted) || dockVolume === 0
   const dockStatus = !currentEntry ? '' : !usingOfficial ? playbackStatus
     : !media ? official.error ? '未连接' : jumpOnly ? '视频内控制' : '正在加载'
     : media.ended ? '播放结束' : media.paused ? '已暂停' : media.buffering ? '正在缓冲' : '正在播放'
-  const nowPlayingSource = current?.audioUrl ? describeTrack(current)
+  const nowPlayingSource = computerSound && usingOfficial ? '电脑播放' : current?.audioUrl ? describeTrack(current)
     : currentBilibili ? [currentBilibili.artist, 'B 站'].filter((item, i, all) => item && all.indexOf(item) === i).join(' · ') : ''
-  const nextTitle = order.afterEnd ? videos.get(order.afterEnd)?.title ?? records.get(order.afterEnd)?.title : undefined
+  const nextKey = phoneDock ? order.next : order.afterEnd
+  const previousButton = <button type="button" className="icon-button" aria-label="上一首" title="上一首"
+    disabled={!order.previous} onClick={() => stepTrack(-1)}><PlayerIcon name="previous" size={20} /></button>
+  const nextButton = <button type="button" className="icon-button" aria-label="下一首" title="下一首"
+    disabled={!order.next} onClick={() => stepTrack(1)}><PlayerIcon name="next" size={20} /></button>
+  const nextTitle = nextKey ? videos.get(nextKey)?.title ?? records.get(nextKey)?.title : undefined
   const videoImportProps = {
     input: videoInput, busy: videoBusy, error: videoError, onInput: setVideoInput, onSubmit: importVideo,
   }
@@ -982,6 +1119,8 @@ function App() {
   }, [noLocalMatch])
 
   const menuVideo = trackMenu && !('key' in trackMenu.entry) ? trackMenu.entry : null
+  const menuKey = trackMenu && !trackMenu.playlistOnly ? entryKey(trackMenu.entry) : null
+  const deleting = deletion && (videos.get(deletion.key) ?? device.get(deletion.key))
 
   useEffect(() => {
     const page = panels.find(item => item.id === panel)?.label
@@ -1007,7 +1146,8 @@ function App() {
     mainView.current?.scrollTo(0, 0)
   }
 
-  return <div className="app-shell" data-video-expanded={expanded || undefined} data-playing={playing || undefined}>
+  return <div className="app-shell" data-video-expanded={expanded || undefined} data-playing={playing || undefined}
+    data-phone-dock={dockSize}>
     <aside className="sidebar">
       <button type="button" className="brand" onClick={returnHome} aria-label="拾音 Music Player · 返回曲库首页">
         <img className="brand-mark" src="/mark.svg" width="40" height="40" alt="" />
@@ -1062,6 +1202,11 @@ function App() {
             placeholder="搜索歌曲、歌手或 B 站链接" autoComplete="off" maxLength={1024} />
           <kbd>Ctrl K</kbd>
         </form>
+        <button type="button" className="secondary connect-phone" aria-haspopup="dialog"
+          title={phone ? '播放设备' : '连接手机'} aria-label={phone ? '播放设备' : '连接手机'} onClick={() => setConnecting(true)}>
+          <PlayerIcon name={computerSound ? 'computer' : 'phone'} size={17} />
+          <span>{phone ? '播放设备' : '连接手机'}</span>
+        </button>
         <Appearance />
         <button type="button" className="secondary topbar-import" aria-label="导入音频" title="导入音频" onClick={openLocalImport}>
           <PlayerIcon name="import" size={17} /><span>导入音频</span>
@@ -1078,7 +1223,8 @@ function App() {
         </header>
         {panel === 'catalog' && <>
           {!loading && !search.query && !showBilibili && <LibraryFeature groups={groups} history={library.history}
-            current={currentKey} playing={playing} play={item => currentKey === entryKey(item) ? toggleDockPlayback() : playResult(item)}
+            current={currentKey} playing={playing} dockSize={dockSize}
+            play={item => currentKey === entryKey(item) ? toggleDockPlayback() : playResult(item)}
             add={openTrackMenu} />}
           {!showBilibili && (videoError || videoBusy) && <p className={videoError ? 'error' : 'empty-list'}
             role={videoError ? 'alert' : 'status'}>{videoError || '正在导入 B 站曲目…'}</p>}
@@ -1201,6 +1347,21 @@ function App() {
         </div>)}
 
         {panel === 'videos' && <>
+          <section className="library-card match-card" aria-labelledby="local-music-heading">
+            <div>
+              <h2 id="local-music-heading"><PlayerIcon name="headphones" size={19} />本机听歌</h2>
+              <p>{matchedKeys.length ? '已匹配 ' + matchedKeys.length + ' 首，可连续播放、调进度和循环。'
+                : '选择本机音频或视频，匹配后用底栏听歌。'}</p>
+            </div>
+            <div className="match-card-actions">
+              {!!matchedKeys.length && <button type="button" className="primary"
+                onClick={() => playListKeys(matchedKeys)}><PlayerIcon name="play" size={16} />播放已匹配</button>}
+              <button type="button" className={matchedKeys.length ? 'secondary' : 'primary'} aria-haspopup="dialog"
+                disabled={!deviceReady || fileBusy} onClick={() => setMatching(true)}>
+                <PlayerIcon name="import" size={16} />匹配本机音源
+              </button>
+            </div>
+          </section>
           <section className="library-card import-card" aria-labelledby="video-import-heading">
             <h2 id="video-import-heading">通过链接导入</h2>
             <VideoImportForm {...videoImportProps} inputId="video-input" label="B 站分享链接或 BV 号" button="导入曲库" />
@@ -1231,9 +1392,7 @@ function App() {
       </div>
       <div className="inspector-scroll" data-view={inspector}>
         <section className="now-panel" ref={nowPlayingSection} tabIndex={-1} hidden={inspector !== 'now'} aria-labelledby="now-playing-title">
-          {official.src ? <iframe title="B 站官方播放器" className="official-player" key={official.frameKey}
-            src={official.src} ref={official.frame} allow="autoplay; fullscreen; picture-in-picture"
-            allowFullScreen referrerPolicy="strict-origin-when-cross-origin" /> : currentBilibili?.coverUrl
+          {!phoneDock && playerFrame ? playerFrame : currentBilibili?.coverUrl
             ? <img className="now-cover" src={currentBilibili.coverUrl} alt="" referrerPolicy="no-referrer" />
             : <RecordArt />}
           <div className="now-copy">
@@ -1241,24 +1400,31 @@ function App() {
             <p>{currentTitle ? nowPlayingSource : '从曲库选择一首歌开始播放'}</p>
           </div>
           {usingOfficial && <div className="official-controls">
-            <p className="source-help" role="status">{official.error ?? (media
+            <p className="source-help" role="status">{official.error ?? (phoneDock
+              ? '暂未匹配本机音源。可以使用下方视频控件，或匹配文件后用音乐底栏听歌。'
+              : computerSound && media ? '底栏已同步 · 声音从电脑输出' : media
               ? official.external ? '底栏已同步 · B 站后台播放' : '底栏已同步 · B 站官方播放器'
               : jumpOnly ? '仅视频播放。底栏可定位，自动切歌和循环需要联动。'
                 : official.external ? '正在连接 B 站后台播放器…' : '正在等待官方播放器加载…')}</p>
-            {!official.external && <button type="button" className="text-button" aria-pressed={expanded}
+            {phoneDock && <button type="button" className="text-button" onClick={restartTrack}>从头重新加载</button>}
+            {phone?.speaker && <button type="button" className="text-button" onClick={() => setConnecting(true)}>
+              {computerSound ? '切回本机播放' : '使用电脑播放和自动切歌'}</button>}
+            {!official.external && !phone && <button type="button" className="text-button" aria-pressed={expanded}
               onClick={() => setExpandedVideo(expanded ? null : currentKey)}>
               {expanded ? '收起' : '展开'}官方播放器
             </button>}
             {(official.error || jumpOnly) && official.canConnect &&
               <button type="button" className="text-button" onClick={official.reconnect}>重新连接</button>}
-            {official.external && <button type="button" className="text-button"
+            {official.external && !phone && <button type="button" className="text-button"
               onClick={official.useInline}>仅在网页视频内播放</button>}
           </div>}
           {currentEntry && <div className="now-actions">
             <button type="button" className="secondary" aria-haspopup="menu"
               onClick={event => openTrackMenu(currentEntry, event, true)}><PlayerIcon name="plus" size={15} /> 加入歌单</button>
             {currentBilibili && <button type="button" className="secondary"
-              onClick={() => openAudioAttachment(currentBilibili)}>{current?.audioUrl ? '更换本地音源' : '绑定本地音源'}</button>}
+              disabled={!deviceReady || fileBusy}
+              onClick={() => current?.audioUrl ? openAudioAttachment(currentBilibili) : setMatching(true)}>
+              {current?.audioUrl ? '更换本地音源' : '匹配本机音源'}</button>}
           </div>}
           {currentBilibili && <details className="music-source-details" key={videoKey(currentBilibili)}>
             <summary>曲目信息</summary>
@@ -1272,7 +1438,7 @@ function App() {
           </details>}
           <button type="button" className="up-next-card" onClick={() => setInspector('queue')}>
             <span className="up-next-icon"><PlayerIcon name="queue" size={19} /></span>
-            <span><strong>{nextTitle && currentKey ? order.afterEnd === currentKey ? '再次播放' : '下一首' : '播放队列'}</strong>
+            <span><strong>{nextTitle && currentKey ? nextKey === currentKey ? '再次播放' : '下一首' : '播放队列'}</strong>
               <small>{nextTitle ?? (queue.length ? queue.length + ' 首曲目' : '暂无待播曲目')}</small></span>
             <PlayerIcon name="chevron" size={15} />
           </button>
@@ -1288,12 +1454,20 @@ function App() {
             onMove: direction => setLibrary(previous => ({ ...previous, queue: moveKey(previous.queue, key, direction) })),
             canMoveUp: index > 0, canMoveDown: index < queue.length - 1,
           }))}</ul> : <p className="empty-list">播放曲目，或通过曲目菜单添加到队列。</p>}
-          <div className="queue-options">播放模式 <ModePicker mode={library.playbackMode} change={changeMode} /></div>
+          {phoneDock ? <div className="queue-options">
+            <span>手动切歌</span>
+            <button type="button" className="secondary" aria-pressed={library.playbackMode === 'shuffle'}
+              onClick={toggleShuffle}>
+              <PlayerIcon name="shuffle" size={16} /> 随机顺序
+            </button>
+          </div>
+            : <div className="queue-options">播放模式 <ModePicker mode={library.playbackMode} change={changeMode} /></div>}
         </section>
-        {inspector === 'lyrics' && <TimedLyrics key={currentKey + ':' + usingOfficial}
-          source={usingOfficial && currentBilibili ? videoKey(currentBilibili) : undefined}
+        {(lyricsSource || inspector === 'lyrics') && <TimedLyrics key={currentKey + ':' + usingOfficial}
+          visible={inspector === 'lyrics'} ready={usingOfficial ? !!media || jumpOnly : duration > 0}
+          source={lyricsSource} hint={lyricHint}
           title={currentTitle} localLines={current?.lyrics} position={usingOfficial ? media?.position : currentTime}
-          duration={dockDuration} canSeek={!!canSeek} videoOnly={jumpOnly} seek={seekInDock} />}
+          duration={dockDuration} canSeek={canSeek || phoneDock} videoOnly={jumpOnly} seek={seekInDock} />}
       </div>
     </aside>
 
@@ -1303,6 +1477,11 @@ function App() {
         onLoadedMetadata={event => setDuration(Number.isFinite(event.currentTarget.duration) ? event.currentTarget.duration : 0)}
         onDurationChange={event => setDuration(Number.isFinite(event.currentTarget.duration) ? event.currentTarget.duration : 0)}
         onTimeUpdate={event => setCurrentTime(event.currentTarget.currentTime)}
+        onSeeked={event => {
+          if (!replayAfterSeek.current || !activeTrack.current || event.currentTarget.seeking) return
+          replayAfterSeek.current = false
+          if (!event.currentTarget.ended) playTrack(activeTrack.current)
+        }}
         onPlaying={event => {
           const track = activeTrack.current
           if (!track || event.currentTarget.paused) return
@@ -1311,7 +1490,14 @@ function App() {
         }}
         onWaiting={event => { if (activeTrack.current && !event.currentTarget.paused) setPlaybackStatus('正在缓冲') }}
         onPause={event => { if (activeTrack.current && event.currentTarget.paused && !event.currentTarget.ended) setPlaybackStatus('已暂停') }}
-        onError={() => { if (activeTrack.current) setPlaybackStatus('播放失败') }}
+        onError={event => {
+          if (!activeTrack.current) return
+          setPlaybackStatus('播放失败')
+          if (event.currentTarget.error?.code === MediaError.MEDIA_ERR_SRC_NOT_SUPPORTED
+            && activeTrack.current.audioUrl?.startsWith('blob:')) {
+            setPlaylistFeedback('当前浏览器无法播放这个本地文件。文件仍在曲库中，可尝试其他音频格式或浏览器。')
+          }
+        }}
         onEnded={event => {
           if (activeTrack.current?.key !== currentKey || !event.currentTarget.ended) return
           setPlaybackStatus('播放结束')
@@ -1321,35 +1507,45 @@ function App() {
         <button type="button" className="dock-art-button" onClick={revealPlayer} aria-label="打开正在播放" title="正在播放">
           {currentBilibili?.coverUrl ? <img className="dock-cover" src={currentBilibili.coverUrl} alt="" referrerPolicy="no-referrer" /> : <RecordArt compact />}
         </button>
-        <div className="current-track">
+        {phoneDock ? <button type="button" className="current-track match-in-dock" aria-haspopup="dialog"
+          disabled={!deviceReady || fileBusy} onClick={() => setMatching(true)}>
+          <strong title={currentTitle}>{currentTitle}</strong>
+          <small>匹配本机音源 ›</small>
+        </button> : <div className="current-track">
           <strong title={currentTitle}>{currentTitle ?? '未选择曲目'}</strong>
           <small role="status">{currentTitle ? [dockStatus, nowPlayingSource].filter(Boolean).join(' · ')
             : '播放一首歌开始聆听'}</small>
-        </div>
+        </div>}
       </div>
-      <div className="music-dock-center">
+      {phoneDock ? <>
+        <div className="music-dock-center">
+          <div className="transport">{previousButton}{nextButton}</div>
+        </div>
+        {playerFrame}
+      </> : <div className="music-dock-center">
         <div className="transport">
           <button type="button" className="icon-button shuffle-toggle" aria-label="随机循环" title="随机循环"
-            aria-pressed={library.playbackMode === 'shuffle'}
-            onClick={() => changeMode(library.playbackMode === 'shuffle' ? 'order' : 'shuffle')}>
+            aria-pressed={library.playbackMode === 'shuffle'} onClick={toggleShuffle}>
             <PlayerIcon name="shuffle" size={18} /></button>
-          <button type="button" className="icon-button" aria-label="上一首" title="上一首"
-            disabled={!order.previous} onClick={() => stepTrack(-1)}><PlayerIcon name="previous" size={20} /></button>
+          {previousButton}
           {usingOfficial && !media ? <button type="button" className="secondary show-official" onClick={toggleDockPlayback}
             disabled={!official.error && !jumpOnly}>
             <PlayerIcon name="video" size={16} />{official.error ? '重连' : !jumpOnly ? '加载中' : expanded ? '收起视频' : '播放控件'}
           </button> : <button type="button" className="primary music-transport-play" aria-label={dockPauses ? '暂停' : '播放'}
             title={dockPauses ? '暂停' : '播放'} disabled={!currentKey && !order.next}
             onClick={toggleDockPlayback}><PlayerIcon name={dockPauses ? 'pause' : 'play'} size={23} /></button>}
-          <button type="button" className="icon-button" aria-label="下一首" title="下一首"
-            disabled={!order.next} onClick={() => stepTrack(1)}><PlayerIcon name="next" size={20} /></button>
+          {nextButton}
           <ModePicker mode={library.playbackMode} change={changeMode} />
         </div>
         {canSeek ? <PlaybackPosition key={currentKey + ':' + jumpOnly} position={dockPosition}
           duration={dockDuration} mode={jumpOnly ? 'jump' : usingOfficial ? 'official' : 'audio'} onSeek={seekInDock} />
           : usingOfficial && <p className="source-help">{official.error ? '未连接播放器' : jumpOnly ? '时长未知，请用视频进度条' : '正在加载进度…'}</p>}
-      </div>
+      </div>}
       <div className="dock-tools">
+        {phoneDock && <button type="button" className="icon-button phone-size" aria-label={largeDock ? '收起底栏画面' : '放大底栏画面'}
+          aria-expanded={largeDock} onClick={toggleDockSize}>
+          <PlayerIcon name={largeDock ? 'down' : 'up'} />
+        </button>}
         {(!usingOfficial || media) && <div className="music-dock-volume">
           <button type="button" className="icon-button" title={dockMuted ? '取消静音' : '静音'}
             aria-label={dockMuted ? '取消静音' : '静音'} onClick={toggleDockMute} aria-pressed={dockMuted}>
@@ -1367,6 +1563,12 @@ function App() {
       </div>
 
     </footer>
+    {connecting && <PhoneConnection phone={phone} computerSound={computerSound} archive={() => playlistArchive(library)}
+      merge={mergeArchive} close={() => setConnecting(false)} changeSound={remote => {
+        setComputerSound(remote)
+        setConnecting(false)
+        if (usingOfficial && remote) showInspector('now')
+      }} />}
     {trackMenu && <QuickTrackMenu x={trackMenu.x} y={trackMenu.y} title={trackMenu.entry.title}
       entryKey={entryKey(trackMenu.entry)} playlists={library.playlists} trigger={trackMenu.trigger}
       onChoose={id => chooseTrackAction(entry => addEntryToPlaylist(entry, { id }))}
@@ -1378,17 +1580,38 @@ function App() {
       })}
       onNext={trackMenu.playlistOnly || entryKey(trackMenu.entry) === currentKey ? undefined : () => chooseTrackAction(playNext)}
       onAudio={trackMenu.playlistOnly || !menuVideo ? undefined : () => chooseTrackAction(() => openAudioAttachment(menuVideo))}
+      onDelete={menuKey && (videos.has(menuKey) || device.has(menuKey)) ? () => {
+        setPlaylistFeedback('')
+        setTrackMenu(null)
+        setDeletion({ key: menuKey, trigger: trackMenu.trigger })
+      } : undefined}
       close={() => setTrackMenu(null)} />}
+    {deletion && deleting && <DeleteImportDialog entry={deleting} entryKey={deletion.key}
+      playlistCount={library.playlists.filter(item => item.tracks.includes(deletion.key)).length}
+      current={deletion.key === currentKey} hasAudio={device.has(deletion.key)}
+      builtIn={Array.from(catalogRecords.values()).some(record => record.videos.some(clip => videoKey(clip) === deletion.key))}
+      ready={deviceReady && !fileBusy && !videoBusy}
+      onDelete={() => deleteImport(deletion.key, deleting.title)}
+      onCancel={() => {
+        setDeletion(null)
+        deletion.trigger?.focus({ preventScroll: true })
+      }} />}
     {playlistEntry && <PlaylistPicker entryKey={entryKey(playlistEntry)} createNew={createWithTrack}
       title={playlistEntry.title} playlists={library.playlists} selectedPlaylistId={playlist?.id ?? null}
       onAdd={choice => addEntryToPlaylist(playlistEntry, choice)} onClose={() => setPlaylistEntry(null)} />}
+    {matching && <LocalMatchDialog targets={matchTargets} catalog={catalogRecords} device={device} currentKey={currentKey}
+      save={bindMatches} close={() => setMatching(false)} />}
     <dialog ref={localImport} className="playlist-picker" aria-labelledby="local-import-title"
       onCancel={event => { if (fileBusy) event.preventDefault() }}>
       <form onSubmit={importAudio}>
         <h2 id="local-import-title">导入本地音频</h2>
-        <p className="playlist-picker-hint">音频和歌词保存在此浏览器。</p>
-        <label htmlFor="audio-file">音频文件</label>
-        <input id="audio-file" name="audio-file" type="file" accept="audio/*,.mp3,.m4a,.ogg,.opus,.wav,.flac" required />
+        <button type="button" className="match-choose" aria-haspopup="dialog" disabled={!deviceReady || fileBusy}
+          onClick={() => { localImport.current?.close(); setMatching(true) }}>
+          <PlayerIcon name="headphones" size={18} />批量匹配 B 站曲目
+        </button>
+        <p className="playlist-picker-hint">也可以单独导入一首。文件只保存在此浏览器。</p>
+        <label htmlFor="audio-file">音频或视频文件</label>
+        <input id="audio-file" name="audio-file" type="file" accept={mediaTypes} required />
         <label htmlFor="lrc-file">LRC 歌词（可选）</label>
         <input id="lrc-file" name="lrc-file" type="file" accept=".lrc" />
         {fileError && <p className="error" role="alert">{fileError}</p>}
@@ -1403,9 +1626,9 @@ function App() {
       <form onSubmit={event => { void importAudio(event, audioAttachment) }}>
         <h2 id="attachment-title">本地音源</h2>
         <p className="playlist-picker-track">{audioAttachment.title}</p>
-        <p className="playlist-picker-hint">选择你有权使用的音频和可选歌词，文件仅保存到当前浏览器。</p>
-        <label htmlFor="attached-audio">音频文件</label>
-        <input id="attached-audio" name="audio-file" type="file" accept="audio/*,.mp3,.m4a,.ogg,.opus,.wav,.flac" required />
+        <p className="playlist-picker-hint">选择你有权使用的文件，视频只播放声音。文件仅保存在此浏览器。</p>
+        <label htmlFor="attached-audio">音频或视频文件</label>
+        <input id="attached-audio" name="audio-file" type="file" accept={mediaTypes} required />
         <label htmlFor="attached-lrc">歌词文件（可选）</label>
         <input id="attached-lrc" name="lrc-file" type="file" accept=".lrc" />
         {fileError && <p role="alert" className="error">{fileError}</p>}
@@ -1421,4 +1644,6 @@ function App() {
   </div>
 }
 
-createRoot(document.getElementById('root')!).render(<StrictMode><App /></StrictMode>)
+createRoot(document.getElementById('root')!).render(<StrictMode>
+  <PhoneGate>{phone => <App phone={phone} />}</PhoneGate>
+</StrictMode>)

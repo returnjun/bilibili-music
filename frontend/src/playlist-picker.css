@@ -41,6 +41,25 @@
 
 .playlist-picker-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 6px; }
 
+.delete-import-dialog { padding: clamp(18px, 4vw, 24px); }
+#delete-import-track {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-block: 16px;
+  padding: 12px;
+  background: var(--canvas);
+  border-radius: 12px;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+#delete-import-track small { display: block; margin-top: 4px; color: var(--muted); }
+#delete-import-impact { font-size: 14px; line-height: 1.65; }
+#delete-import-impact p + p { margin-top: 5px; color: var(--muted); font-size: 13px; }
+.delete-import-dialog .playlist-picker-actions { margin-top: 20px; }
+.delete-import-dialog .primary { background: #b42c4d; }
+.delete-import-dialog .primary:hover:not(:disabled) { background: #98203f; }
+
 .playlist-feedback {
   pointer-events: none;
   position: fixed;

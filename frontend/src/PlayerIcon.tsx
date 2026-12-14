@@ -1,6 +1,8 @@
 import type { ReactNode } from 'react'
 
 const icons = {
+  phone: <><rect x="6" y="2" width="12" height="20" rx="3" /><path d="M11 18h2" /></>,
+  computer: <><rect x="2" y="4" width="20" height="13" rx="2" /><path d="M12 17v4M7 21h10" /></>,
   moon: <path d="M21 13.4A9.1 9.1 0 1 1 10.6 3a7.4 7.4 0 0 0 10.4 10.4Z" />,
   sun: <><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></>,
   check: <path d="m5 12 4.5 4.5L19 7" strokeWidth="2.3" />,

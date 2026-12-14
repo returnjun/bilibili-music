@@ -30,18 +30,50 @@ export function PlaybackPosition({ duration, position, onSeek, mode }: {
   const elapsed = formatTime(shown, mode)
   const total = formatTime(duration, mode)
   const label = jumpOnly ? '选择 B 站起播位置' : '播放进度'
-  // The native range sends many input events and one change on release.
-  // Only change may seek. React's synthetic onChange also receives input events,
-  // and committing on pointerup races the final change with the previous time.
+  // Keep one pending seek per gesture. Touch WebKit can finish a tap with
+  // input + touchend and no change. Wait for the final native value, then
+  // consume it once whether change or the touch fallback gets there first.
   const commit = useEffectEvent((value: number) => {
     setDraft(undefined)
     onSeek(value)
   })
   useLayoutEffect(() => {
     const slider = range.current!
-    const change = () => commit(slider.valueAsNumber)
-    slider.addEventListener('change', change)
-    return () => slider.removeEventListener('change', change)
+    let pending: number | undefined
+    let release = 0
+    function preview() {
+      pending = slider.valueAsNumber
+      setDraft(pending)
+    }
+    function finish() {
+      cancelAnimationFrame(release)
+      if (pending === undefined) return
+      const value = pending
+      pending = undefined
+      commit(value)
+    }
+    function touchEnd() {
+      cancelAnimationFrame(release)
+      release = requestAnimationFrame(finish)
+    }
+    function cancel() {
+      cancelAnimationFrame(release)
+      pending = undefined
+      setDraft(undefined)
+    }
+    slider.addEventListener('input', preview)
+    slider.addEventListener('change', finish)
+    slider.addEventListener('touchend', touchEnd)
+    slider.addEventListener('pointercancel', cancel)
+    slider.addEventListener('blur', cancel)
+    return () => {
+      cancelAnimationFrame(release)
+      slider.removeEventListener('input', preview)
+      slider.removeEventListener('change', finish)
+      slider.removeEventListener('touchend', touchEnd)
+      slider.removeEventListener('pointercancel', cancel)
+      slider.removeEventListener('blur', cancel)
+    }
   }, [])
   useLayoutEffect(() => {
     if (draft === undefined && range.current) range.current.valueAsNumber = shown
@@ -54,9 +86,6 @@ export function PlaybackPosition({ duration, position, onSeek, mode }: {
       aria-valuetext={elapsed + ' / ' + total}
       title={jumpOnly ? '松开后从目标时间重新加载 B 站播放器' : '拖动调整播放进度'}
       ref={range} style={rangeProgress(shown / duration)} defaultValue={shown}
-      onInput={event => setDraft(event.currentTarget.valueAsNumber)}
-      onPointerCancel={() => setDraft(undefined)}
-      onBlur={() => setDraft(undefined)}
       onKeyDown={event => {
         const step = event.key === 'ArrowRight' || event.key === 'ArrowUp' ? 5
           : event.key === 'ArrowLeft' || event.key === 'ArrowDown' ? -5 : 0

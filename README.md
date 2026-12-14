@@ -1,113 +1,266 @@
-# 拾音 · Music Player
+<p align="center">
+  <img src="docs/wave.svg" width="21%" alt="">
+  <img src="frontend/public/mark.svg" width="68" height="68" alt="拾音应用图标">
+  <img src="docs/wave.svg" width="21%" alt="">
+</p>
 
-在「曲库」输入歌名，按回车。没找到本地曲目时自动显示 B 站视频卡片，也可以点「B 站搜索」查看其他版本。搜索、加入歌单和 Windows 联动播放都不需要加载浏览器扩展或登录 B 站。
+<h1 align="center">拾音 · Music Player</h1>
 
-## Windows 启动
+<p align="center">
+  <strong>把 B 站音乐和本地录音放进同一张歌单。</strong><br>
+  <sub>Windows 本地运行 · 手机浏览器可用 · 无需注册</sub>
+</p>
 
-需要 JDK 17 或 21、Node.js 20.19+ 或 22.12+、Microsoft Edge。双击 `start.cmd`，或在项目目录运行下面的命令。首次构建需要联网下载依赖。
+<p align="center">
+  <a href="#start">快速开始</a> · <a href="#search">找歌</a> · <a href="#playback">播放</a> · <a href="#lyrics">歌词</a> · <a href="#phone">手机</a> · <a href="#library">管理</a>
+</p>
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/library-dark.png">
+    <img src="docs/screenshots/library-light.png" width="100%" alt="拾音桌面曲库正在播放《小星星》，左栏是个人歌单，中间列出曲目，右侧显示黑胶唱片和下一首，底栏显示播放进度">
+  </picture>
+  <br>
+  <sub>查看大图　<a href="docs/screenshots/library-light.png">浅色</a> / <a href="docs/screenshots/library-dark.png">深色</a> / <a href="docs/screenshots/bilibili.png">B 站联动</a> / <a href="docs/screenshots/mobile-home.png">手机曲库</a></sub>
+</p>
+
+搜《就是爱你》，能在曲库里看到陶喆的 MV、录音棚试听和他与林俊杰的合唱现场。**同一首歌的不同版本可以分别收藏**。把现场版放进通勤歌单，把录音棚版留到晚上听，每个版本都能单独校准歌词。
+
+![在我的曲库里搜索《就是爱你》，对比 MV、录音棚试听和直播合唱三个版本](docs/screenshots/versions.png)
+
+<a name="start"></a>
+
+## 快速开始
+
+准备一台 Windows 电脑，安装 **JDK 17 或 21**、**Node.js**（20.x 至少为 20.19，或使用 22.12 及以上版本）和 **Microsoft Edge**。下载并解压项目，在根目录双击 [**start.cmd**](start.cmd)，或在 PowerShell 中运行下面的命令。
 
 ```powershell
 .\start.cmd
 ```
 
-启动脚本会打包前后端，只在 [127.0.0.1:18765](http://127.0.0.1:18765/) 启动 Spring Boot，然后打开独立 Edge 播放窗口。如果已有播放器服务，脚本会复用它。其他程序占用端口时，脚本会报告冲突并结束。关闭独立窗口也会停止本次启动的服务，之前已经在运行的服务保持不变。
+首次启动需要联网安装依赖，完成后自动打开独立播放窗口。无需安装浏览器扩展，也无需登录 B 站就可以试听公开、允许站外播放的内容。
 
-**浏览器和独立窗口分开存储歌单。** 从原浏览器的「本地歌单 → 导出歌单」保存 JSON，再在新窗口的「本地歌单 → 导入歌单」选择该文件。同名歌单按曲目合并，重复导入会去重。导出的数据包含已有 B 站曲目和歌单内的内置录音引用。音频文件及随音频导入的歌词保留在原浏览器的 IndexedDB。单独绑定的 B 站歌词和时间校准保留在该浏览器的本地存储中。
+**第一次打开，试试这两首歌**
 
-只需要网页版本时执行 `.\start.cmd -WebOnly`，然后打开 [http://127.0.0.1:18765/](http://127.0.0.1:18765/)，终端按 Ctrl+C 可停止。请固定使用这个地址，改用 localhost 会让浏览器切换存储空间。
+- 点《小星星》的**音频**版本，再点 **歌词**。选中第四句，底栏会跳到约 17 秒。这首内置录音可以直接体验同步歌词。
+- 按 <kbd>Ctrl</kbd> + <kbd>K</kbd> 输入 `稻香 周杰伦`，点 **B 站搜索**。右键喜欢的封面，选 **新建歌单并加入**，第一张歌单就有了。
 
-## 页面与操作
+<details>
+<summary><strong>使用日常浏览器、退出播放器或更新版本</strong></summary>
 
-- 左上角音符返回曲库。页面和标签使用同一个图标。标签显示当前曲名，播放时带 ▶。
-- 首页精选优先展示最近听过的版本。左右切换不会切歌，点播放或加号才会执行对应操作。
-- 搜索栏旁边的太阳或月亮可以切换外观。初次打开跟随系统，之后记住本地选择。系统偏好减少动态效果时会关闭动画。
-- 按 Ctrl+K 聚焦搜索。打开播放模式或曲目菜单后，可用方向键、Home 和 End 选择，Enter 确认，Esc 关闭。
+运行 `.\start.cmd -WebOnly`，然后访问 [http://127.0.0.1:18765/](http://127.0.0.1:18765/)。这两种启动方式使用同一个本机服务。普通网页可通过本机后台 Edge 联动官方播放器，同一时间支持一个标签页使用后台播放。
 
-## 快速加歌
+- 独立窗口自己启动的服务会随窗口关闭。网页模式下，在启动服务的终端按 <kbd>Ctrl</kbd> + <kbd>C</kbd> 退出。
+- 启动器会复用已经运行的服务。更新代码后，先停止旧服务再启动，才会重新构建。
+- 独立窗口和日常浏览器分别保存歌单，切换前可以先[导出备份](#library)。
 
-- **右键**。在播放器里的 B 站卡片、曲库列表或播放队列上右键，直接点目标歌单，或选「新建歌单并加入」。已加入的项目显示状态。
-- **拖放**。把封面或标题拖到左侧歌单，看到「松开加入」就松手。第一次可拖到「我的歌单」标题或空白提示区，新建并加入。站内拖放直接传递选中的曲目，保留标题、UP 主、封面、时长与分 P。重复的 BV 号和分 P 在一个歌单中只收一次。
-- **更多操作**。在卡片右下角点「…」也能打开同一菜单。搜索卡片不预选歌单。从搜索结果页粘贴视频链接或从剪贴板添加时，选择目标歌单并确认。
-- **手动导入**。也可以在「B 站曲目」粘贴 BV 号、视频链接、分享文案或 b23.tv 短链。独立 B 站网页的菜单由浏览器管理，从那里可以拖动链接到本播放器的侧栏。
+</details>
 
-## 播放和进度
+<a name="search"></a>
 
-点歌后底栏随实际播放时间前进，无需先点击滑块。底栏右侧的模式菜单和「播放队列」中的模式菜单同步，刷新后保留选择。选择歌单中的一首或点击「播放歌单」会用这个歌单替换当前队列。
+## 找到想听的版本
 
-- **顺序播放** 播完队尾停止。
-- **单曲循环** 本首结束后从头再播，仍可以手动切歌。
-- **歌单循环** 按队列顺序播放，最后一首结束后回到第一首。
-- **随机循环** 每轮播遍所有曲目后重新随机排序。多首时避免跨轮连播同一首，上一首按实际播放顺序返回。左侧交叉箭头可以快速开启或退出随机循环，歌单和队列原顺序保留。
+在 **我的曲库** 里输入歌名或歌手，按回车先查已收录的曲目。没有匹配时会接着显示 B 站结果。也可以直接选 **B 站搜索**，试试 `晴天 钢琴`、`周杰伦 现场` 这类带版本信息的关键词。
 
+![搜索稻香 周杰伦，结果卡片显示封面、标题、UP 主和时长，右键菜单可选择歌单或插播下一首](docs/screenshots/search.png)
 
-| 入口 | 底栏操作 |
+| 想做什么 | 操作 |
 | --- | --- |
-| `start.cmd` 打开的窗口 | 显示「底栏已同步」时，播放、暂停、音量、静音和进度都控制右侧同一个官方播放器。手动操作视频也会更新底栏。收到真实结束事件后按队列切歌。 |
-| 本机普通网页 | 点歌后本机 Edge 在后台加载 B 站官方播放器，全程留在原标签页。显示「底栏已同步 · B 站后台播放」后可控制播放、暂停、进度和音量，支持自动切歌和循环。 |
-| 仅在网页视频内播放 | 主动选择此模式后由页内官方播放器控制播放。「定位」使用官方 `t` 参数重载视频，无法实时同步或自动循环。可点「重新连接」恢复联动。 |
-| 已绑定音源或本地录音 | 两种入口都使用浏览器原生音频，底栏支持双向控制和自动下一首。 |
+| 听听这个版本 | 点封面试听，对照标题、UP 主和时长选曲 |
+| 收藏到已有歌单 | 电脑右键卡片选歌单，手机点 **···** 选歌单 |
+| 连续收藏多首 | 把搜索结果的封面或标题拖到左侧歌单，看到 **松开加入** 就松手 |
+| 只想接着听 | 选 **插播下一首** 或 **加入队列**，保留原歌单顺序 |
 
-B 站内容始终由 [B 站官方外链播放器](https://player.bilibili.com/) 直接加载。Java 后端查询搜索结果和元数据，在本机转发播放控制指令和状态，不提取、下载、代理或保存 B 站音视频。普通网页受[浏览器同源策略](https://developer.mozilla.org/zh-CN/docs/Web/Security/Defenses/Same-origin_policy)限制，不能直接读取另一个站点的播放时间。独立窗口用项目依赖 playwright-core 启动系统 Edge，只对本机应用直接嵌入的官方 player.html 传递媒体状态和有限控制指令。窗口使用独立目录 `%LOCALAPPDATA%\MusicPlayer\EdgeProfile`，不使用日常浏览器配置。该功能依赖播放器页面结构，官方改版可能影响联动。
+<details>
+<summary><strong>操作演示　拖放收藏与链接导入</strong></summary>
 
-普通网页通过同源的 `/api/playback/window` 连接本机服务，仅允许本机回环地址。每个服务同时支持一个标签页使用后台播放。只有有效的选曲请求才会启动 `frontend/desktop/compact-player.mjs`。它用临时配置运行无界面的 Edge，保留声音输出，不读取日常浏览器资料。切换 B 站曲目时复用同一个后台进程，切换到本地音频、选择页内视频或关闭标签页时释放。可用启动参数 `--music.player.window.enabled=false` 禁用后台播放。
+拖动钢琴版《晴天》的封面，等左侧「晚风电台」出现紫色虚线框再松手。打开歌单就能看到新曲目。相同 BV 号和分 P 在同一张歌单里只收一次。
 
-B 站搜索适配器使用现有网页查询能力，供本机验证，未确认面向公众提供任意视频搜索的正式授权。排序和登录状态、地区或平台限制有关。接口异常时可重试、使用链接或在 B 站网页查找。受限内容能否播放由官方播放器决定。
+<p align="center">
+  <picture>
+    <source media="(prefers-reduced-motion: reduce)" srcset="docs/screenshots/search-drag.png">
+    <img src="docs/screenshots/playlist-drop.gif" width="100%" alt="从搜索结果拖入钢琴版《晴天》，晚风电台出现松开加入提示，打开歌单查看新曲目">
+  </picture>
+  <br>
+  <sub><a href="docs/screenshots/playlist-drop.gif">拖放实录</a>　/　<a href="docs/screenshots/search-drag.png">查看静态图</a></sub>
+</p>
 
-## 开发与打包
+**手里有链接时**，直接粘贴到顶部搜索框，或打开 **B 站曲目 → 通过链接导入**。支持 BV 号、视频网址、分享文案和 `b23.tv` 短链。多分 P 视频可以用 `?p=2` 指定第二段。
 
-页面、媒体、REST 和播放通信共用一个 Spring Boot 服务。端口由 `music-player-app/src/main/resources/application.properties` 的 `server.port` 定义。启动脚本从同一个文件读取。切换代码版本时先停止旧进程。
+![通过链接导入表单，已填入带分 P 参数的 B 站视频网址](docs/screenshots/import-link.png)
 
-可在 IDE 导入根 `pom.xml`，从 `music-player-app` 运行 `local.music.MusicPlayerApplication`。将工作目录设为项目根目录，确保 `node.exe` 在 PATH 中。希望修改前端后刷新即可预览时，给这个应用添加程序参数 `--spring.web.resources.static-locations=file:./frontend/dist/,classpath:/static/`。先在根目录运行下列命令，等第一次构建完成再启动应用。`dev` 只监听文件并重建静态资源，不开启额外的 HTTP 服务。
+</details>
 
-```powershell
-npm.cmd --prefix frontend ci
-npm.cmd --prefix frontend run dev
-```
+<a name="playback"></a>
 
-手动打包时先构建前端，然后在根目录运行 Maven reactor。生成的可运行 JAR 位于 `music-player-app/target/music-player-app.jar`。
+## 排好歌单，随时插播
 
-```powershell
-npm.cmd --prefix frontend run build
-.\mvnw.cmd -s .mvn/settings.xml -pl music-player-app -am package
-& "$env:JAVA_HOME\bin\java.exe" -jar .\music-player-app\target\music-player-app.jar
-```
+**歌单**保存你想留下的曲目，**播放队列**决定这一次听什么。点 **播放歌单** 按当前模式开播，也可以点歌单里的某一首开始。想先安排顺序，点 **载入队列**，用右侧箭头调序。喜欢这次的组合，就用 **从队列添加** 存进歌单。
 
-## 真实流程验证
+![晚风电台歌单和右侧待播队列，底栏展开四种播放模式，当前选中歌单循环](docs/screenshots/playlist.png)
 
-启动本机服务后，在项目根目录运行下列命令。测试以隔离的 Edge 配置运行，依赖真实的 B 站网络访问。报告、截图和本次生成的测试歌单输出到指定目录。
+底栏和队列共用同一个播放模式，刷新后会记住选择。随机循环中，点 **上一首** 可以回到刚才听过的曲目。
 
-```powershell
-.\mvnw.cmd -s .mvn/settings.xml -pl music-player-app -am test
-node frontend/tests/layout.mjs 18765 target/layout
-node frontend/tests/live-player.mjs 18765 target/live-player
-node frontend/tests/lyrics-file.mjs web target/lyrics-file
-node frontend/tests/lyrics-file.mjs desktop target/lyrics-file
-node frontend/tests/lyrics.mjs target/lyrics web
-node frontend/tests/lyrics.mjs target/lyrics desktop
-```
+| 顺序播放 | 歌单循环 | 单曲循环 | 随机循环 |
+| :---: | :---: | :---: | :---: |
+| 到队尾停止 | 再听一轮 | 重播这首 | 每轮洗牌 |
 
-验证覆盖搜索「明天你好」、右键新建和加入、拖放封面和标题、更多操作菜单、重复去重、刷新、迁移后播放、播放和暂停时拖动《青花瓷》、官方控件反向同步、音量、自动切到《小星星》以及网页初次点歌、暂停、定位、单曲重播、歌单跨尾、随机两轮、顺序停止和刷新恢复。使用《想你的夜》和《就是爱你》验证同一个后台播放器连续自动切歌。搜索「天天 陶喆」时，验证右键能加入指定歌单、刷新后内容保留、卡片不出现预选歌单按钮，播放时当前标签页不弹出新页面。以实际视频时间、音频解码计数、媒体事件、DOM 和保存的歌单交叉核对。
+### 在电脑上播放 B 站曲目
 
-## DDD 模块
+右侧出现 **底栏已同步** 后，可以在底栏暂停、调音量、拖动进度，播完会按所选模式切歌或循环。在独立窗口里，操作右侧的官方播放器也会更新底栏。
 
-| 模块 | 职责 |
+![桌面独立窗口播放《青花瓷》，右侧显示 B 站官方播放器和底栏已同步，底部为对应的时间轴](docs/screenshots/bilibili.png)
+
+如果选择 **仅在网页视频内播放**，暂停和实时进度由视频控件接管，切歌改为手动。有时长时，底栏可从选定时间重新加载视频。点 **重新连接** 可尝试恢复联动。
+
+<a name="lyrics"></a>
+
+## 跟着歌词听，点一句就能跳转
+
+<p align="center">
+  <a href="docs/screenshots/now-playing.png"><img src="docs/screenshots/now-playing.png" width="31%" alt="窄窗口正在播放面板，黑胶唱机下方可加入歌单或查看下一首"></a>
+  <a href="docs/screenshots/lyrics-follow.gif"><picture>
+    <source media="(prefers-reduced-motion: reduce)" srcset="docs/screenshots/lyrics.png">
+    <img src="docs/screenshots/lyrics-follow.gif" width="31%" alt="播放小星星时歌词逐句高亮，点击第四句后，底栏同步从第 8 秒跳到第 17 秒">
+  </picture></a>
+  <a href="docs/screenshots/queue.png"><img src="docs/screenshots/queue.png" width="31%" alt="待播队列支持上下移动、移除曲目和切换播放模式"></a>
+  <br>
+  <sub>窄窗口实录　·　正在播放　/　<a href="docs/screenshots/lyrics-follow.gif">点击歌词跳转</a>　/　播放队列　·　<a href="docs/screenshots/lyrics.png">查看静态图</a></sub>
+</p>
+
+- **自动找词**　播放 B 站曲目时优先读取已保存的歌词。开启自动匹配后，拾音会尝试向 [LRCLIB](https://lrclib.net/docs) 查询。歌名和歌手一致、时长相差不超过 2 秒且时间戳有效，才会自动绑定。
+- **选择版本**　遇到现场版、翻唱或同名歌曲时，可以从候选里选择。查找超时或没有合适的结果，可以改歌名和歌手重试，或导入带时间戳的 UTF-8 `.lrc` 文件。
+- **校准时间**　歌词慢了就点 **提前 0.5 秒**，快了就点 **延后 0.5 秒**。歌词和偏移按 BV 号及分 P 分开保存。
+
+<details>
+<summary><strong>查看自动匹配、重新选择和时间校准面板</strong></summary>
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/match-dark.png">
+    <img src="docs/screenshots/match-light.png" width="285" alt="《青花瓷》已自动匹配歌词，支持更换歌词、重新选择、解除绑定与重置时间">
+  </picture>
+</p>
+
+**自动匹配**默认开启。查询会把识别出的歌名、歌手和可用时长发送给 LRCLIB。取消勾选即可关闭后续自动查询。主动解除绑定后，这个分 P 需要手动选择歌词。
+
+</details>
+
+<a name="phone"></a>
+
+## 手机听歌
+
+电脑保持运行，手机用浏览器打开拾音，无需安装应用。配对后可以在手机搜歌、收藏、管理歌单，也可以选择让电脑出声。
+
+<p align="center">
+  <a href="docs/screenshots/mobile-pair.png"><img src="docs/screenshots/mobile-pair.png" width="31%" alt="手机连接拾音的八位配对码输入页"></a>
+  <a href="docs/screenshots/mobile-home.png"><img src="docs/screenshots/mobile-home.png" width="31%" alt="手机曲库首页，顶部可以搜索和导入，底部有四个导航入口"></a>
+  <a href="docs/screenshots/mobile-playlist.png"><img src="docs/screenshots/mobile-playlist.png" width="31%" alt="手机上的午后电台歌单，已收录两个版本的花海，支持调序和载入队列"></a>
+  <br>
+  <sub>连接拾音　/　触屏曲库　/　管理歌单</sub>
+</p>
+
+1. 手机和电脑接入同一个可信 Wi-Fi。点电脑右上角 **连接手机**，选择当前 Wi-Fi 对应的地址。
+2. 按需勾选歌单互传或电脑播放控制，点 **开启手机连接**。只想在手机上听歌，两项都可以不选。
+3. 手机扫码打开页面，或在常用浏览器输入面板里的局域网网址和 **8 位配对码**。手机上的 `127.0.0.1` 指向手机自身。
+
+### 声音从哪里播放？
+
+| 播放方式 | 出声设备 | 操作 |
+| --- | --- | --- |
+| B 站官方播放器 | 手机 | 点画面播放、暂停和调进度。手动切歌和滚动歌词，有时长时可点歌词重新定位 |
+| 本机文件 | 手机 | 用音乐底栏控制播放和进度，支持同步歌词、连续播放和四种播放模式 |
+| 遥控电脑 | 电脑 | 配对时允许手机控制电脑。在手机点 **播放设备 → 电脑播放**，用底栏暂停、调进度、切歌和循环 |
+
+<p align="center">
+  <a href="docs/screenshots/mobile-player.png"><img src="docs/screenshots/mobile-player.png" width="31%" alt="手机直连 B 站，底部官方小画面展开，显示视频内的播放进度"></a>
+  <a href="docs/screenshots/mobile-music.png"><img src="docs/screenshots/mobile-music.png" width="31%" alt="手机已匹配两首本机音源，音乐底栏正在播放并开启歌单循环"></a>
+  <a href="docs/screenshots/mobile-speaker.png"><img src="docs/screenshots/mobile-speaker.png" width="31%" alt="手机遥控电脑播放《花海》，面板提示声音从电脑输出，底栏同步到 1 分 51 秒"></a>
+  <br>
+  <sub>官方小画面　/　本机音乐底栏　/　遥控电脑</sub>
+</p>
+
+**想在手机上只听声音、自动切歌？** 打开 **B 站曲目 → 匹配本机音源**，选择自己有权使用的音频或视频。拾音保留原来的封面、歌名和歌单位置，播放你选择的本机文件。只有 B 站链接时，手机仍使用官方播放器。
+
+<details>
+<summary><strong>批量匹配本机音源，处理重名和多分 P</strong></summary>
+
+1. 可以一次选择多个文件。文件名用歌名、歌手加歌名、视频标题或 BV 号。多分 P 文件可以命名为 `BV1Ga41127eH_P1.mp4`。
+2. 检查匹配结果。重名、多个文件对应同一首或时长明显不同的项目需要你确认。文件名无关时，可以在下拉框指定曲目，或点 **选当前曲目**。
+3. 点 **确认绑定** 或 **绑定并播放**。以后点同一个分 P 会优先使用该文件。点 **播放已匹配** 可连续听已有本机音源的曲目。
+
+<p align="center">
+  <a href="docs/screenshots/mobile-review.png"><img src="docs/screenshots/mobile-review.png" width="43%" alt="同一曲目对应多个文件或出现同名版本时，可手动选择或跳过"></a>
+  <a href="docs/screenshots/mobile-match.png"><img src="docs/screenshots/mobile-match.png" width="43%" alt="一个 MP4 按 BV 号匹配，另一个文件按标题匹配，确认后可以绑定并播放"></a>
+  <br>
+  <sub>有歧义时手动选　/　确认两首匹配结果</sub>
+</p>
+
+浏览器只能读取你选中的文件。视频按音乐方式播放声音，浏览器会保存完整文件，占用相应的存储空间。建议先试 MP3 或带 AAC 音轨的 MP4。需要更换文件时，点曲目旁的 **··· → 本地音源**。
+
+</details>
+
+<details>
+<summary><strong>配对有效期、网络要求和手机兼容性</strong></summary>
+
+手机连接使用局域网明文 HTTP，请只在可信网络开启。配对码 5 分钟内可用一次，一次可连接一个浏览器，配对后最长 12 小时。使用完可在电脑点 **关闭手机连接**。
+
+若手机打不开页面，检查电脑选择的网卡、Wi-Fi 是否允许设备互访，以及系统防火墙。扫码进入应用内浏览器后想换浏览器，请重新开启连接，再使用新地址和配对码。
+
+手机画面来自 Edge 触屏模拟环境，本机匹配示例使用项目内置的童谣录音。不同手机和应用内浏览器对文件格式、自动播放和存储的支持会有差别。官方播放器停在封面时，轻点画面开始播放。
+
+</details>
+
+<a name="library"></a>
+
+## 管理自己的曲库
+
+### 导入一首歌，或给已有曲目换音源
+
+<p align="center">
+  <a href="docs/screenshots/import-local.png"><img src="docs/screenshots/import-local.png" width="47%" alt="导入本地音频时同时选中 MP3 文件和对应的 LRC 歌词"></a>
+  <a href="docs/screenshots/bind-local.png"><img src="docs/screenshots/bind-local.png" width="47%" alt="在已有的夏天的风条目上保存本地音源和歌词"></a>
+  <br>
+  <sub>作为新曲目导入　/　为已收藏的版本绑定文件</sub>
+</p>
+
+点右上角 **导入音频**，可以把本地文件作为新曲目加入队列，也能一起选取 LRC。想沿用已经收藏的 B 站条目，就在该曲目的 **本地音源** 里保存文件。解除绑定后可重新使用官方播放器。
+
+### 整理歌单与最近播放
+
+- **管理歌单**　点侧栏的 **＋**，或在曲目菜单里选 **新建歌单并加入**。展开 **管理歌单** 可重命名或删除歌单。
+- **改曲目名称**　播放 B 站曲目时，展开 **正在播放 → 曲目信息**，输入好记的歌名，点 **保存名称**。这里也能打开 B 站来源。
+- **从歌单移除**　点曲目右侧的 **×**，其他歌单和曲库里的版本会保留。
+- **从曲库删除**　对导入的曲目点 **··· → 从曲库删除**。确认后会移除所有歌单、队列和最近播放中的引用，同时清除对应歌词和浏览器内的文件副本。设备上的原文件、B 站原视频及其他分 P 保留。
+
+<p align="center">
+  <a href="docs/screenshots/new-playlist.png"><img src="docs/screenshots/new-playlist.png" width="47%" alt="在加入歌单窗口输入午后散步，创建歌单并加入稻香"></a>
+  <a href="docs/screenshots/remove-track.png"><img src="docs/screenshots/remove-track.png" width="47%" alt="删除夏天的风前显示对应 BV、分 P、涉及的歌单与清理范围"></a>
+</p>
+
+**最近播放**最多保留 30 首曲目。同一首再听会排到最前面，点 **清除记录** 可清空历史。
+
+![最近播放记录中有《小星星》和《玛丽有只小羊羔》，右上角可清除记录](docs/screenshots/history.png)
+
+### 换浏览器或把歌单带到手机
+
+| 场景 | 操作 |
 | --- | --- |
-| `music-player-types` | 各层共用的曲库请求和 B 站不可用异常 |
-| `music-player-api` | 搜歌、视频导入、B 站搜索结果和视频解析的 HTTP 类型 |
-| `music-player-domain` | 歌曲、录音、歌词、视频引用、B 站搜索和元数据端口，以及曲库和播放端口 |
-| `music-player-case` | 按歌名、别名和歌手搜索，组装播放信息、搜索结果和元数据 |
-| `music-player-infrastructure` | JSON 曲库仓储、B 站 WBI 签名、搜索、视频信息和 Edge 后台播放适配 |
-| `music-player-trigger` | `GET /api/songs`、`POST /api/tracks/resolve`、`GET /api/bilibili/search` 和 HTTP 错误映射 |
-| `music-player-app` | Spring Boot 入口、依赖装配、本机播放通信、应用资源和回归测试 |
+| 换电脑、换浏览器或更改访问地址 | 在原来的 **本地歌单** 页面点 **导出歌单**，在新环境点 **导入歌单**，选择备份的 JSON 文件 |
+| 在电脑与手机之间传歌单 | 配对时允许互传。在一端点 **发送到手机** 或 **发送到电脑**，另一端点 **接收并合并** |
 
-曲库在 `music-player-app/src/main/resources/catalog/songs.json`。曲库存视频标识、分 P 和关联类型，应用用例通过播放端口生成预览地址。`RECORDING` 表示视频对应这条录音，`SAME_SONG` 表示同一首歌的另一个版本。
+**同名歌单会合并去重。** 备份和互传包含歌单、内置录音引用及 B 站曲目信息。本机文件、独立导入的本地歌曲、歌词、时间校准、队列和历史留在原浏览器。两端修改后需再次传送。
 
-## 音源与歌词
+歌单和导入的文件保存在当前浏览器的站点数据中。即使在同一台电脑上，`localhost` 和 `127.0.0.1` 也会使用不同的存储空间。清理站点数据前请先导出歌单，并另行保留原始文件。
 
-播放 B 站曲目时，点「歌词」可核对歌名和歌手、对调两项或直接导入 UTF-8 格式的 LRC。只有点击「查找歌词」后，浏览器才会向 LRCLIB 查询歌名、歌手和可用的时长。确认版本后点击「使用此版歌词」，歌词只绑定当前 BV 号和分 P。支持点击跳转、提前或延后半秒、重置及解除绑定。实时滚动依赖底栏与播放器联动。翻唱或现场版可能匹配不到，或需要另行校准。
+---
 
-在线验证用《花海》核对真实搜索结果、匹配行数、逐行跳转和刷新后绑定。文件验证用 `frontend/tests/mary.lrc` 和对应视频核对时间，确认切歌不会串词。依赖外部曲目仍可用及网络畅通。
+## 项目与开发
 
-《玛丽有只小羊羔》和《小星星》的 MP3 是本项目按公版曲调新编的器乐伴奏，英文歌词按伴奏开始对应乐句的时间对齐。两段关联的 B 站视频是同曲的其他演出或制作版本。这两首录音默认播放应用随附的 MP3。[传统童谣资料](https://teach.peabody.kids/preschool/top-ten/public-domain-song-collections) · [B 站外链播放器文档](https://player.bilibili.com/)
+拾音使用 **React 19、TypeScript、Vite** 构建前端，后端是按领域分层的 **Java 17、Spring Boot 3** 单体应用。Spring Boot 在同一个端口提供网页与 API。首次运行无需另配数据库。
 
-增加独立音频时，可导入自己有权使用的音源和同一录音版本的歌词，或按已有曲库结构录入已获授权的音源。可以在 B 站曲目的「正在播放」面板选择「绑定本地音源」。面向公众提供新的录音或歌词前，需要核实权利范围。[著作权法](https://www.ncac.gov.cn/xxfb/flfg/flfg_532/202103/t20210309_50530.html)
+[本地开发与打包](docs/development.md#setup)　·　[DDD 分层、曲库模型与 API](docs/development.md#architecture)　·　[测试与验证](docs/development.md#tests)
+
+**内容来源**　B 站内容由[官方外链播放器](https://player.bilibili.com/)加载。拾音保存必要的曲目信息和视频引用，不提取、下载、代理或缓存 B 站音视频。B 站搜索适配器用于本机验证，尚未确认面向公众提供通用搜索的授权。搜索、播放和在线歌词的可用性受网络、地区、内容权限及第三方服务影响。
+
+<p align="center"><a href="#start">回到快速开始 ↑</a></p>

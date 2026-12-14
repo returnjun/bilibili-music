@@ -134,11 +134,6 @@ export function BilibiliSearch({ query, automatic, pending, error, currentKey, p
   function addFromClipboard() {
     setInputError('')
     setReadingClipboard(true)
-    if (!navigator.clipboard?.readText) {
-      setInputError('浏览器不支持读取剪贴板，可以在搜索栏粘贴链接。')
-      setReadingClipboard(false)
-      return
-    }
     navigator.clipboard.readText().then(text => {
       const url = bilibiliLinkInText(text)
       if (url) onAdd({ url: url.href })
@@ -158,8 +153,8 @@ export function BilibiliSearch({ query, automatic, pending, error, currentKey, p
           : total > 0 ? '约 ' + formatCount(total) + ' 个相关视频' : '在 B 站查找「' + query + '」'}</p>
       </div>
       <div className="bili-search-tools">
-        <button type="button" className="secondary" disabled={readingClipboard}
-          onClick={addFromClipboard}><PlayerIcon name="import" size={16} /> {readingClipboard ? '读取中…' : '从剪贴板添加'}</button>
+        {typeof navigator.clipboard?.readText === 'function' && <button type="button" className="secondary" disabled={readingClipboard}
+          onClick={addFromClipboard}><PlayerIcon name="import" size={16} /> {readingClipboard ? '读取中…' : '从剪贴板添加'}</button>}
         <a className="bili-open-search" href={viewUrl} target="_blank" rel="noopener noreferrer">
           打开 B 站搜索 <PlayerIcon name="external" size={14} />
         </a>
@@ -168,6 +163,7 @@ export function BilibiliSearch({ query, automatic, pending, error, currentKey, p
 
     <div className="bili-search-status">
       <p className="bili-drag-hint"><PlayerIcon name="plus" size={14} /> 右键选歌单，也可把封面或标题拖到左侧歌单。</p>
+      <p className="bili-touch-hint">点封面播放，点「···」加入歌单或队列。</p>
       {pending > 0 && <p role="status" className="bili-notice">正在添加 {pending} 首…</p>}
       {status && <p role="alert" className="bili-notice error">{status}</p>}
     </div>
@@ -186,7 +182,7 @@ export function BilibiliSearch({ query, automatic, pending, error, currentKey, p
         <button type="button" className="primary" onClick={() => setRetry(value => value + 1)}>重试</button>
         <a className="secondary" href={viewUrl} target="_blank" rel="noopener noreferrer">在 B 站网页打开</a>
       </div>
-      <p>也可以从独立的 B 站窗口把视频链接拖到左侧歌单。</p>
+      <p>也可以在搜索栏粘贴 B 站视频链接或 BV 号。</p>
     </div> : videos.length === 0 ? <div className="bili-empty">
       <span className="empty-mark"><PlayerIcon name="search" size={25} /></span>
       <h2>没有找到相关视频</h2>

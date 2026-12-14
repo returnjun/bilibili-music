@@ -5,8 +5,13 @@ export interface StoredLocalAudio {
   title: string
   artist: string
   file: Blob
+  durationSeconds?: number
   lyrics: LyricLine[]
 }
+
+// Some WebKit stores accept binary buffers but reject Blob and File values.
+// Keep the existing Blob representation for other stores and old libraries.
+type BinaryAudio = Omit<StoredLocalAudio, 'file'> & { bytes: ArrayBuffer; mime: string }
 
 const databaseName = 'music-player-local-audio'
 const storeName = 'recordings'
@@ -43,20 +48,49 @@ async function transact<T>(mode: IDBTransactionMode, operation: (store: IDBObjec
       const transaction = database.transaction(storeName, mode)
       transaction.onabort = () => reject(transaction.error ?? new Error('无法完成此浏览器的音频存储操作。'))
 
-      const request = operation(transaction.objectStore(storeName))
-      transaction.oncomplete = () => resolve(request.result)
+      try {
+        const request = operation(transaction.objectStore(storeName))
+        transaction.oncomplete = () => resolve(request.result)
+      } catch (error) {
+        // A synchronous clone error on a later file must roll back earlier writes.
+        transaction.abort()
+        reject(error)
+      }
     })
   } finally {
     database.close()
   }
 }
 
-export function listLocalAudio(): Promise<StoredLocalAudio[]> {
-  return transact<StoredLocalAudio[]>('readonly', store => store.getAll())
+export async function listLocalAudio(): Promise<StoredLocalAudio[]> {
+  const entries = await transact<(StoredLocalAudio | BinaryAudio)[]>('readonly', store => store.getAll())
+  return entries.map(entry => {
+    if ('file' in entry) return entry
+    const { bytes, mime, ...metadata } = entry
+    return { ...metadata, file: new Blob([bytes], { type: mime }) }
+  })
 }
 
-export async function saveLocalAudio(entry: StoredLocalAudio): Promise<void> {
-  await transact('readwrite', store => store.put(entry))
+// All selected bindings commit together. Only an explicit single-file
+// replacement may overwrite an existing key, including from another tab.
+export async function saveLocalAudio(entries: StoredLocalAudio[], replace = false): Promise<void> {
+  if (!entries.length) return
+  function write(batch: (StoredLocalAudio | BinaryAudio)[]) {
+    return transact('readwrite', store => {
+      const requests = batch.map(entry => replace ? store.put(entry) : store.add(entry))
+      return requests[requests.length - 1]
+    })
+  }
+  try {
+    await write(entries)
+  } catch (error) {
+    if (!(error instanceof DOMException) || !['UnknownError', 'DataCloneError'].includes(error.name)) throw error
+    const binary: BinaryAudio[] = []
+    for (const { file, ...metadata } of entries) {
+      binary.push({ ...metadata, bytes: await file.arrayBuffer(), mime: file.type })
+    }
+    await write(binary)
+  }
 }
 
 export async function removeLocalAudio(key: string): Promise<void> {

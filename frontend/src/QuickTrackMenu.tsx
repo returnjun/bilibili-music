@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef } from 'react'
 import { navigateMenu } from './menuNavigation'
 import type { Playlist } from './library'
 
-export function QuickTrackMenu({ x, y, title, entryKey, playlists, trigger, onChoose, onCreate, onPlay, onNext, onQueue, onAudio, close }: {
+export function QuickTrackMenu({ x, y, title, entryKey, playlists, trigger, onChoose, onCreate, onPlay, onNext, onQueue, onAudio, onDelete, close }: {
   x: number
   y: number
   title: string
@@ -15,6 +15,7 @@ export function QuickTrackMenu({ x, y, title, entryKey, playlists, trigger, onCh
   onNext?: () => void
   onQueue?: () => void
   onAudio?: () => void
+  onDelete?: () => void
   close: () => void
 }) {
   const ref = useRef<HTMLDivElement>(null)
@@ -32,7 +33,7 @@ export function QuickTrackMenu({ x, y, title, entryKey, playlists, trigger, onCh
     element.style.left = Math.max(8, Math.min(x, window.innerWidth - width - 8)) + 'px'
     element.style.top = Math.max(8, Math.min(y, window.innerHeight - height - 8)) + 'px'
     element.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus({ preventScroll: true })
-  }, [x, y, title, entryKey, trigger])
+  }, [x, y, title, entryKey, trigger, !!onDelete])
 
   useEffect(() => {
     // A scroll event can arrive after contextmenu even when the list was
@@ -76,6 +77,9 @@ export function QuickTrackMenu({ x, y, title, entryKey, playlists, trigger, onCh
       {onNext && <button role="menuitem" type="button" onClick={onNext}>插播下一首</button>}
       {onQueue && <button role="menuitem" type="button" onClick={onQueue}>加入队列</button>}
       {onAudio && <button role="menuitem" type="button" onClick={onAudio}>本地音源</button>}
+    </div>}
+    {onDelete && <div className="music-quick-items">
+      <button role="menuitem" type="button" className="delete-import" aria-haspopup="dialog" onClick={onDelete}>从曲库删除</button>
     </div>}
   </div>
 }

@@ -1,4 +1,5 @@
 import type { MusicEntry } from './library'
+import { newId } from './identifier'
 
 export interface BilibiliSelection {
   url: string
@@ -111,7 +112,7 @@ export function readDroppedBilibili(transfer: DataTransfer): BilibiliSelection |
 // A drop in this page transfers an existing entry by reference. Never deserialize
 // external drag data into the library as a trusted track.
 export function writeEntryDrag(transfer: DataTransfer, entry: MusicEntry) {
-  const token = crypto.randomUUID()
+  const token = newId()
   transfer.effectAllowed = 'copy'
   transfer.setData(dragType, token)
   if ('sourceUrl' in entry) transfer.setData('text/uri-list', entry.sourceUrl)
