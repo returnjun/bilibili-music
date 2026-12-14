@@ -6,13 +6,14 @@ import { chromium } from 'playwright-core'
 import { openPlayer } from '../desktop/player-window.mjs'
 
 const [mode = 'web', root = 'target/delete-import'] = process.argv.slice(2)
-const site = 'http://127.0.0.1:18765'
+const port = Number(process.env.PLAYER_TEST_PORT || 18765)
+const site = 'http://127.0.0.1:' + port
 const out = join(root, mode)
 const audio = fileURLToPath(new URL('../../music-player-app/src/main/resources/static/media/mary-little-lamb.mp3', import.meta.url))
 const lrc = fileURLToPath(new URL('./mary.lrc', import.meta.url))
 const originals = await Promise.all([readFile(audio), readFile(lrc)])
 await mkdir(out, { recursive: true })
-const run = mode === 'desktop' ? await openPlayer(18765, { profile: '', headless: true })
+const run = mode === 'desktop' ? await openPlayer(port, { profile: '', headless: true })
   : { context: await chromium.launchPersistentContext('', { channel: 'msedge', headless: true }) }
 const page = run.page ?? run.context.pages()[0]
 page.setDefaultTimeout(22000)

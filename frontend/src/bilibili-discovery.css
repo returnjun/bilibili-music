@@ -185,8 +185,10 @@
 .bili-failure > div { display: flex; flex-wrap: wrap; gap: 8px; }
 .bili-failure a.secondary { text-decoration: none; }
 .bili-card, .music-result-row, .track-row { user-select: none; }
-@media (max-width: 660px) {
+.bili-touch-hint { display: none; }
+@media (max-width: 660px), (pointer: coarse) {
   .bili-drag-hint { display: none; }
+  .bili-touch-hint { display: block; color: var(--muted); line-height: 1.5; font-size: 12px; }
 }
 
 .bili-empty { display: grid; justify-items: center; gap: 8px; padding: 48px 18px; text-align: center; }

@@ -1,0 +1,121 @@
+@media (pointer: coarse) {
+  .app-shell { padding-left: env(safe-area-inset-left); padding-right: env(safe-area-inset-right); }
+  input:not([type=range]), .search-form input, .inline-form input, .playlist-picker input, .playlist-picker select { font-size: 16px; }
+  .track-row-actions > .icon-button, .track-order .icon-button { min-height: 40px; width: 34px; }
+  .music-quick-items button, .inspector-tabs button, .mode-menu button { min-height: 44px; }
+  .music-dock-seek input { height: 24px; touch-action: none; }
+  .official-controls .text-button { min-height: 36px; font-size: 14px; }
+  .bili-card .bili-more { width: 42px; height: 42px; }
+  .music-result-row, .track-row, .bili-card { -webkit-touch-callout: none; user-select: none; -webkit-user-select: none; }
+}
+@media (max-width: 660px) and (pointer: coarse) {
+  .app-shell {
+    --phone-nav: calc(56px + env(safe-area-inset-bottom));
+    grid-template: "main" minmax(0, 1fr) "dock" auto "nav" var(--phone-nav) / minmax(0, 1fr);
+    padding-top: env(safe-area-inset-top);
+    --dock-height: 110px;
+  }
+  .topbar { gap: 7px; padding: 10px 12px; }
+  .topbar .search-form { border-radius: 14px; }
+  .topbar .search-form input::placeholder { font-size: 13px; }
+  .sidebar { padding: 3px 9px calc(3px + env(safe-area-inset-bottom)); background: var(--panel); border: none; border-top: 1px solid var(--line); }
+  .sidebar .brand { display: none; }
+  .sidebar-nav .nav-item { display: flex; flex-direction: column; gap: 3px; font-size: 11px; min-height: 47px; border-radius: 13px; }
+  .sidebar .nav-item svg { display: block; width: 19px; height: 19px; }
+  .sidebar-nav .nav-item.current { color: var(--accent); background: transparent; }
+  .search-scope button { min-height: 35px; font-size: 12px; }
+  .music-dock { padding: 6px 12px; gap: 3px 6px; }
+  .music-dock .current-track strong { font-size: 14px; }
+  .music-dock .dock-art-button, .music-dock .record-art.compact, .music-dock .dock-cover { width: 40px; height: 40px; }
+  .music-dock .dock-tools .icon-button, .music-dock .transport .icon-button { width: 38px; min-height: 40px; }
+  .music-dock .music-transport-play { min-height: 40px; width: 40px; }
+  .music-dock-volume input { width: 55px; }
+  .playback-inspector { width: 100%; max-width: none; box-shadow: none; border: none; }
+  .inspector-heading { min-height: 56px; padding: 7px 16px; }
+  .inspector-scroll { padding-inline: 14px; }
+  .inspector-tabs { margin: 0 14px 14px; }
+  .inspector-heading .icon-button { min-height: 42px; width: 42px; }
+  .playlist-feedback { bottom: calc(var(--dock-height) + var(--phone-nav) + 14px); }
+  .music-quick-menu {
+    top: auto !important;
+    left: 8px !important;
+    bottom: max(8px, env(safe-area-inset-bottom));
+    width: calc(100% - 16px);
+    max-height: 76dvh;
+    padding: 10px;
+    border-radius: 20px;
+    box-shadow: 0 -8px 40px #24183c24;
+  }
+  .music-quick-items button { font-size: 15px; padding-inline: 14px; }
+  .music-quick-items p { font-size: 12px; padding-inline: 14px; }
+  .music-quick-menu::before { content: ""; display: block; margin: 0 auto 6px; width: 36px; border-radius: 6px; height: 4px; background: var(--line); }
+  .transport .show-official { white-space: nowrap; }
+}
+@media (max-width: 375px) and (pointer: coarse) {
+  .topbar { gap: 5px; padding-inline: 8px; }
+  .topbar .search-icon { width: 32px; }
+  .music-dock .transport { gap: 3px; }
+  .music-dock .transport .icon-button { width: 32px; }
+  .track-row-actions > .icon-button, .track-order .icon-button { width: 29px; }
+  .music-dock-volume input { display: none; }
+}
+@media (max-height: 520px) and (pointer: coarse) {
+  .app-shell { --dock-height: 74px; }
+  .inspector-heading { min-height: 40px; padding-block: 2px; }
+  .inspector-tabs { margin-bottom: 6px; }
+  .inspector-scroll { padding-inline: 10px; }
+}
+
+/* The embedded Bilibili player owns the transport on a paired handset. Keep
+   its entire viewport visible and interactive, including the native timeline. */
+.app-shell[data-phone-dock] {
+  --frame-height: clamp(92px, 13dvh, 120px);
+  --dock-height: calc(var(--frame-height) + 16px);
+}
+.app-shell[data-phone-dock="large"] { --frame-height: clamp(96px, 29dvh, 245px); }
+[data-phone-dock] .music-dock {
+  grid-template-areas: "track stream tools" "center stream tools";
+  grid-template-columns: minmax(150px, 1fr) minmax(310px, 1.8fr) auto;
+  gap: 4px 10px;
+  padding: 7px 12px;
+}
+.music-dock .phone-video {
+  grid-area: stream;
+  min-height: 0;
+  min-width: 0;
+  width: 100%;
+  height: var(--frame-height);
+  aspect-ratio: auto;
+  border-radius: 12px;
+}
+[data-phone-dock] .music-dock-center { justify-items: start; }
+[data-phone-dock] .transport { display: flex; align-items: center; gap: 0; }
+[data-phone-dock] .transport .icon-button { color: var(--accent); }
+[data-phone-dock] .music-dock .icon-button { width: 40px; min-height: 42px; }
+[data-phone-dock] .dock-tools { gap: 0; }
+[data-phone-dock] .phone-size { order: 1; }
+[data-phone-dock] .music-dock-track { align-self: end; }
+[data-phone-dock] .current-track small { font-size: 11px; }
+@media (max-width: 660px) {
+  .app-shell[data-phone-dock] { --dock-height: calc(var(--frame-height) + 60px); }
+  .app-shell[data-phone-dock="large"] { --frame-height: clamp(96px, 30dvh, calc(56.25vw - 10.125px)); }
+  [data-phone-dock] .music-dock {
+    grid-template-areas: "track center tools" "stream stream stream";
+    grid-template-columns: minmax(0,1fr) auto auto;
+    gap: 5px 2px;
+    padding: 6px 9px;
+  }
+  [data-phone-dock] .music-dock-track { align-self: center; }
+  [data-phone-dock] .music-dock .icon-button { width: clamp(32px, 9.5vw, 43px); }
+  [data-phone-dock] .music-dock .current-track strong { font-size: 13px; }
+  [data-phone-dock] .music-dock .dock-art-button,
+  [data-phone-dock] .music-dock .record-art.compact,
+  [data-phone-dock] .music-dock .dock-cover { width: 34px; height: 34px; }
+}
+@media (max-width: 370px) {
+  [data-phone-dock] .current-track small { font-size: 10px; }
+}
+@supports not (height: 1dvh) {
+  .app-shell[data-phone-dock] { --frame-height: 104px; }
+  .app-shell[data-phone-dock="large"] { --frame-height: min(30vh, 52vw); }
+}

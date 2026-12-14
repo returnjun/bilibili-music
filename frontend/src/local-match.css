@@ -1,0 +1,59 @@
+.match-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 16px;
+  background: linear-gradient(110deg, var(--hover), var(--panel));
+}
+.match-card h2, .match-heading, .match-choose, .match-list li > div {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.match-card h2 svg, .match-list svg { color: var(--accent); flex: none; }
+.match-card p { font-size: 13px; color: var(--muted); margin-top: 5px; line-height: 1.5; }
+.match-card-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.local-match.playlist-picker { width: min(510px, calc(100% - 24px)); }
+.local-match form { grid-template-columns: minmax(0, 1fr); gap: 10px; }
+.local-match .playlist-picker-hint { line-height: 1.55; }
+.match-heading { justify-content: space-between; }
+.match-choose {
+  justify-content: center;
+  min-height: 48px;
+  padding: 8px;
+  border: 1px dashed var(--tint);
+  font-size: 14px;
+  font-weight: 600;
+  border-radius: 12px;
+  background: var(--hover);
+  color: var(--accent);
+}
+.match-choose:hover { background: var(--selected); }
+.match-summary, .match-list small, .match-list span { font-size: 12px; color: var(--muted); }
+.match-list { overflow: auto; max-height: 43dvh; overscroll-behavior: contain; }
+.match-list li { display: grid; gap: 5px; grid-template-columns: minmax(0, 1fr); padding: 12px 4px; border-top: 1px solid var(--line); }
+.match-list strong { font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
+.match-list .matched { color: var(--success); }
+.match-list .error { color: var(--danger); }
+.match-list select { text-overflow: ellipsis; }
+.local-match .playlist-picker-actions { margin-top: 0; }
+.local-match .primary { flex: 1; }
+.local-match .primary, .local-match .secondary { min-height: 42px; }
+button.match-in-dock {
+  display: block;
+  flex: 1;
+  text-align: left;
+  min-height: 42px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+.music-dock .match-in-dock small { color: var(--accent); font-size: 12px; font-weight: 600; margin-top: 1px; }
+.match-manual { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px; }
+.match-manual button { font-size: 12px; padding: 3px 9px; min-height: 32px; }
+.match-list li > .match-choice { display: block; color: var(--muted); overflow-wrap: anywhere; }
+@media (max-height: 560px) {
+  .match-list { max-height: none; }
+}

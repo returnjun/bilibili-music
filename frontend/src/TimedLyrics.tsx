@@ -163,13 +163,13 @@ export function TimedLyrics({ source, hint, ready, visible, title, localLines, p
     {visible && !choosing && (!lines.length ? <p className="sheet-note">{!title ? '选一首歌查看歌词' : storage
       ? '导入带时间戳的歌词，仅绑定当前视频和分 P。歌词保存在此浏览器中。'
       : '这个录音版本暂无歌词。'}</p> : <>
-      <p className="sheet-note">{sheet?.lrclibId ? 'LRCLIB · ' : ''}{videoOnly ? '视频内播放仅支持按行定位，重新联动后可实时滚动。'
+      <p className="sheet-note">{sheet?.lrclibId ? 'LRCLIB · ' : ''}{videoOnly ? canSeek ? '点歌词会从该句重新加载。若停在封面，请轻点播放。歌词需手动滚动。' : '当前可手动浏览歌词，视频内播放不提供实时进度。'
         : position === undefined ? '等待播放器连接…' : canSeek ? '点击歌词跳转到这一句' : '当前无法跳转'}</p>
       <ol className="lyrics" aria-label="同步歌词" ref={list}>
         {lines.map((line, index) => {
           const target = Math.max(0, at(line)) / 1000
           return <li key={index} aria-current={index === active ? 'true' : undefined}>
-            <button type="button" onClick={() => seek(target)} disabled={!canSeek || target >= duration}>
+            <button type="button" onClick={() => seek(target)} disabled={!canSeek || (duration > 0 && target >= duration)}>
               <time>{stamp(at(line))}</time><span>{line.text}</span>
             </button>
           </li>

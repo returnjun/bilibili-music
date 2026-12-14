@@ -1,4 +1,5 @@
 import { readPlaybackMode } from './playbackOrder'
+import { newId } from './identifier'
 import type { PlaybackMode } from './playbackOrder'
 
 export interface LyricLine {
@@ -264,7 +265,7 @@ export function importPlaylists(text: string, library: Library, recordings: Map<
     if (!isRecord(item) || typeof item.name !== 'string' || !Array.isArray(item.tracks)) continue
     const name = item.name.trim().slice(0, 64)
     if (!name) continue
-    const id = byName.get(name) ?? crypto.randomUUID()
+    const id = byName.get(name) ?? newId()
     const tracks = new Set(lists.get(id)?.tracks)
     for (const key of persistentKeys(item.tracks)) {
       if (videos.has(key) || (key.startsWith('recording:') && recordings.get(key)?.audioUrl)) tracks.add(key)

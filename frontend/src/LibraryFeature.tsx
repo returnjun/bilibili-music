@@ -5,11 +5,12 @@ import type { ResultGroup } from './MusicResults'
 import { PlayerIcon } from './PlayerIcon'
 import './library-feature.css'
 
-export function LibraryFeature({ groups, history, current, playing, play, add }: {
+export function LibraryFeature({ groups, history, current, playing, dockSize, play, add }: {
   groups: ResultGroup[]
   history: string[]
   current: string | null
   playing: boolean
+  dockSize?: 'large' | 'compact'
   play: (entry: MusicEntry) => void
   add: (entry: MusicEntry, event: MouseEvent<HTMLButtonElement>, playlistOnly: boolean) => void
 }) {
@@ -25,6 +26,7 @@ export function LibraryFeature({ groups, history, current, playing, play, add }:
   const index = preferred >= 0 ? preferred : Math.max(0, slides.findIndex(({ row }) => (row.durationSeconds ?? 0) > 90))
   const { row, title } = slides[index]
   const active = current === row.key
+  const resize = active && dockSize
   const recent = history.includes(row.key)
   const step = (delta: number) => setPicked(slides[(index + delta + slides.length) % slides.length].row.key)
   return <section className="library-feature" data-landscape={index % 3} aria-labelledby="feature-title">
@@ -36,8 +38,11 @@ export function LibraryFeature({ groups, history, current, playing, play, add }:
     </div>
     <div className="feature-actions">
       <button type="button" className="feature-play" onClick={() => play(row.entry)}>
-        <PlayerIcon name={active && playing ? 'pause' : 'play'} size={18} />
-        {active && playing ? '暂停播放' : active ? '继续播放' : '立即播放'}
+        {resize ? <><PlayerIcon name={resize === 'large' ? 'down' : 'up'} size={18} />
+          {resize === 'large' ? '收起画面' : '放大画面'}</> : <>
+          <PlayerIcon name={active && playing ? 'pause' : 'play'} size={18} />
+          {active && playing ? '暂停播放' : active ? '继续播放' : '立即播放'}
+        </>}
       </button>
       <button type="button" className="feature-add" aria-label={'将「' + row.entry.title + '」加入歌单'}
         title="加入歌单" aria-haspopup="menu" onClick={event => add(row.entry, event, true)}>

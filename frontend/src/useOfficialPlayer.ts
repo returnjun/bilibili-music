@@ -1,6 +1,7 @@
 import { useEffect, useEffectEvent, useRef, useState } from 'react'
 import type { BilibiliVideo } from './library'
 import { videoKey } from './library'
+import { newId } from './identifier'
 
 const playerOrigin = 'https://player.bilibili.com'
 
@@ -28,12 +29,13 @@ function validMedia(state: Media | null): state is Media {
 }
 
 export function useOfficialPlayer(clip: BilibiliVideo | undefined,
-  onPlaying: (key: string) => void, onEnded: (key: string) => void, onError: () => void) {
+  onPlaying: (key: string) => void, onEnded: (key: string) => void, onError: () => void, computerSound = false) {
   const key = clip ? videoKey(clip) : null
   const desktop = 'musicPlayerWindow' in window
-  const canConnect = desktop || (window === window.top && location.protocol === 'http:'
+  const canConnect = computerSound || desktop || (window === window.top && location.protocol === 'http:'
     && ['127.0.0.1', 'localhost', '[::1]'].includes(location.hostname))
-  const [inlineOnly, setInlineOnly] = useState(!canConnect)
+  const [preferInline, setInlineOnly] = useState(false)
+  const inlineOnly = !canConnect || (preferInline && !computerSound)
   const [attempt, setAttempt] = useState(0)
   const [jump, setJump] = useState<{ key: string; position: number; revision: number }>()
   const [snapshot, setSnapshot] = useState<{ id: string; media: Media | null; error?: string }>()
@@ -50,6 +52,8 @@ export function useOfficialPlayer(clip: BilibiliVideo | undefined,
   const position = jump && jump.key === key ? jump.position : start
   const external = !!key && !desktop && !inlineOnly
   const src = clip && !external ? playerOrigin + '/player.html?' + new URLSearchParams({
+    // Loading a track is already an explicit request to play. A mobile browser
+    // may still require a tap on the player, even after granting autoplay.
     bvid: clip.bvid, p: String(clip.page), t: String(position), autoplay: '1', muted: '0', danmaku: '0',
   }) : undefined
   const id = [key, start, attempt, inlineOnly].join(':')
@@ -75,9 +79,9 @@ export function useOfficialPlayer(clip: BilibiliVideo | undefined,
     setSnapshot(undefined)
     if (!key || !bvid || !page || inlineOnly) return
     if (external && (!socket.current || socket.current.readyState >= WebSocket.CLOSING)) {
-      socket.current = new WebSocket('ws://' + location.host + '/api/playback/window')
+      socket.current = new WebSocket('ws://' + location.host + (computerSound ? '/api/phone/speaker' : '/api/playback/window'))
     }
-    const token = crypto.randomUUID()
+    const token = newId()
     const track = key
     let playing = false
     let ended = false
@@ -148,7 +152,7 @@ export function useOfficialPlayer(clip: BilibiliVideo | undefined,
       window.removeEventListener('message', direct)
       element?.removeEventListener('load', connect)
     }
-  }, [id, key, bvid, page, start, inlineOnly, external])
+  }, [id, key, bvid, page, start, inlineOnly, external, computerSound])
 
   const current = snapshot?.id === id ? snapshot : null
   const media = current?.media ?? null
